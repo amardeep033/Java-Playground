@@ -1,0 +1,70 @@
+deleting one will delete all - but maintained in history
+
+received_events.deleted_at does not copy deletion timestamps from the application, endpoint, or event type.
+Currently:
+- Deleting an event type or endpoint leaves existing events and delivery history visible.
+- Deleting an application/user makes its history inaccessible through normal APIs because parent-access checks fail. The event rows remain unchanged.
+So received_events.deleted_at is currently unused by deletion flows, although queries filter on it.
+
+deleting ep -- didnt remove event or delv
+deleting app deletes all
+
+-------------------------------------------
+
+last user delete
+cascade delete -- what all
+
+Deleting the last user- 
+- The last company ADMIN cannot be deleted or demoted: returns 409 Conflict — “Keep at least one company ADMIN.”
+- The last normal USER can be soft-deleted. Their app mappings and refresh access are revoked; company apps and history remain.
+
+-------------------------------------------
+
+active inactive for user, api keys account
+active makes all inactive?
+
+also in app -- once a request is accepted -- it will follow whatever was at that time -- and not the updated one
+
+Making an app inactive
+- Only the app’s is_active becomes false.
+- Endpoints, event types, API keys and mappings retain their own states.
+- New event submissions and replays are blocked.
+- Already accepted deliveries and retries continue using their saved settings.
+- Configuration and history remain visible.
+- Reactivating the app allows new submissions; rejected requests are not automatically processed.
+
+
+-------------------------------------------
+
+users.email -- in place, no versioning + only admin can  + audit
+users.role -- in place, no versioning + only admin can  + audit
+users.name -- in place, no versioning + admin all and anybody can update own  + no audit
+users.password -- in place, no versioning + admin all and anybody can update own + audit logs without password
+
+app.is_active -- in place, no versioning + only admin can + audit logs
+app.name -- in place, no versioning + only admin can + audit logs
+app.desc -- in place, no versioning + only admin can + no audit
+
+api_keys.name -- in place, no versioning + anybody can + audit logs
+
+*event_type.name -- Not at all possible since contract -- so while creating prompt warning
+event_type.is_active -- in place, no versioning + only admin can + audit logs
+event_type.desc -- in place, no versioning + anybody can + no audit
+
+endpoint.name -- in place, no versioning + anybody can + audit logs
+endpoint.url -- versioned + only admin can + audit logs
+endpoint.is_active -- in place, no versioning + only admin can + audit logs
+endpoint.configs col -- versioned + anybody can + audit logs
+
+endpt_event_typs.mapping -- versioned(not separate - same endpoint version like configs) + only admin can + audit logs
+
+--------------------------------------------
+
+
+1. two types of role: user < admin 
+2. we will have one table called audit_logs
+3. Filter records by workspace membership and permissions on the backend. Don't rely on frontend filtering. Also, don't expose sensitive old/new values such as passwords, API keys or signing secrets.
+4. For a given endpoint, only one configuration version should be the current active version at a time.
+5. a user who is admin is admin for all app and a user who is normal is normal for all app, keep it simple
+6. maintain a client table too with org/company name -- everything isolated by it at first level -- so that we can optimise db in future like partition and all
+Note: we are already capturing all incoming request with error -- so things not versioned like app is active, event is active wont matter as we have audit logs + incoming request list with rejection reason

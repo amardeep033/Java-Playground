@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.delivery.messaging;
 
+import com.eventrelay.servicea.common.DomainValues;
 import java.time.Instant;
 import java.util.*;
 
@@ -10,7 +11,7 @@ import java.util.*;
 //   "eventId": "33333333-3333-4333-8333-333333333333",
 //   "applicationId": "44444444-4444-4444-8444-444444444444",
 //   "endpointId": "55555555-5555-4555-8555-555555555555",
-//   "status": "SUCCEEDED",
+//   "status": DomainValues.SUCCEEDED,
 //   "attemptCount": 2,
 //   "sequence": 2,
 //   "httpStatus": 200,
@@ -51,7 +52,7 @@ public record DeliveryStatusMessage(int schemaVersion, UUID messageId, UUID deli
         if (schemaVersion != 2 || messageId == null || deliveryId == null || eventId == null || applicationId == null
                 || endpointId == null
                 || updatedAt == null || sequence < 1 || attemptCount < 1 || attemptCount > 20 || nextAttemptAt != null
-                || status == null || !Set.of("SUCCEEDED", "DEAD").contains(status)
+                || status == null || !Set.of(DomainValues.SUCCEEDED, DomainValues.DEAD).contains(status)
                 || !validHttp(httpStatus) || error != null && error.length() > 1000
                 || attempts == null || attempts.size() != attemptCount)
             throw new IllegalArgumentException("Invalid final delivery status");
@@ -68,9 +69,9 @@ public record DeliveryStatusMessage(int schemaVersion, UUID messageId, UUID deli
 
         var last = attempts.getLast();
         if (!Objects.equals(httpStatus, last.httpStatus()) || !Objects.equals(error, last.error())
-                || status.equals("SUCCEEDED")
+                || status.equals(DomainValues.SUCCEEDED)
                         && (error != null || httpStatus == null || httpStatus < 200 || httpStatus >= 300)
-                || status.equals("DEAD") && error == null && httpStatus != null && httpStatus >= 200
+                || status.equals(DomainValues.DEAD) && error == null && httpStatus != null && httpStatus >= 200
                         && httpStatus < 300)
             throw new IllegalArgumentException("Completion does not match its final attempt");
     }

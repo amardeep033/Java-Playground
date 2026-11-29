@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.common.search;
 
+import com.eventrelay.servicea.common.DomainValues;
 import jakarta.persistence.criteria.Predicate;
 import java.util.*;
 import org.hibernate.query.criteria.JpaExpression;
@@ -49,10 +50,10 @@ public final class ListSearch {
 
     public static <T> Specification<T> activationFilter(
             Specification<T> spec, String status, String field) {
-        var selected = ListSearch.choices(status, Set.of("ACTIVE", "INACTIVE", "ENABLED", "DISABLED"));
+        var selected = ListSearch.choices(status, Set.of(DomainValues.ACTIVE, DomainValues.INACTIVE, DomainValues.ENABLED, DomainValues.DISABLED));
         if (selected.isEmpty())
             return spec;
-        var flags = selected.stream().map(value -> Set.of("ACTIVE", "ENABLED").contains(value)).distinct().toList();
+        var flags = selected.stream().map(value -> Set.of(DomainValues.ACTIVE, DomainValues.ENABLED).contains(value)).distinct().toList();
         return spec.and((root, query, cb) -> root.get(field).in(flags));
     }
 }

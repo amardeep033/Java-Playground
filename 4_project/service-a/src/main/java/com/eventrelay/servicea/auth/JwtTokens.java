@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.auth;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import java.io.IOException;
 import java.nio.file.*;
@@ -17,6 +18,12 @@ import org.springframework.stereotype.Component;
 // S2: jwt constructor + create + validate incoming + decode incoming
 @Component
 public class JwtTokens {
+    private static final String ROLE_CLAIM = "role";
+    private static final String TOKEN_USE_CLAIM = "token_use";
+    private static final String ACCESS_TOKEN = "access";
+    private static final String ISSUER = "event-relay";
+    private static final String AUDIENCE = "event-relay-dashboard";
+
     private final NimbusJwtEncoder encoder;
     private final NimbusJwtDecoder decoder;
 
@@ -54,14 +61,14 @@ public class JwtTokens {
         encoder = new NimbusJwtEncoder(new ImmutableSecret<>(jwt_signing_key));
         decoder = NimbusJwtDecoder.withSecretKey(jwt_signing_key).macAlgorithm(MacAlgorithm.HS256).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                new JwtTimestampValidator(Duration.ZERO), new JwtIssuerValidator("event-relay"), this::validateClaims));
+                new JwtTimestampValidator(Duration.ZERO), new JwtIssuerValidator(ISSUER), this::validateClaims));
     }
 
     //called from JwtCookies.issue and it create jwt
     public String issue(JwtUser authenticated_user) {
-        var claims = JwtClaimsSet.builder().issuer("event-relay").subject(authenticated_user.id().toString())
+        var claims = JwtClaimsSet.builder().issuer(ISSUER).subject(authenticated_user.id().toString())
                 .id(authenticated_user.tokenId().toString()).issuedAt(Instant.now()).expiresAt(authenticated_user.expiresAt())
-                .audience(List.of("event-relay-dashboard")).claim("role", authenticated_user.role()).claim("token_use", "access")
+                .audience(List.of(AUDIENCE)).claim(ROLE_CLAIM, authenticated_user.role()).claim(TOKEN_USE_CLAIM, ACCESS_TOKEN)
                 .build();
         return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
                 .getTokenValue();
@@ -75,7 +82,7 @@ public class JwtTokens {
     //called from JwtAuthenticationFilter.doFilterInternal and calls decode and returns User(id, role, tokenid, expires at)
     public JwtUser authenticate(String value) {
         var jwt = decode(value);
-        return new JwtUser(UUID.fromString(jwt.getSubject()), jwt.getClaimAsString("role"),
+        return new JwtUser(UUID.fromString(jwt.getSubject()), jwt.getClaimAsString(ROLE_CLAIM),
                 UUID.fromString(jwt.getId()), jwt.getExpiresAt());
     }
 
@@ -84,10 +91,10 @@ public class JwtTokens {
         try {
             UUID.fromString(jwt.getSubject());
             UUID.fromString(jwt.getId());
-            Object role = jwt.getClaims().get("role");
-            if (!(role instanceof String) || !Set.of("USER", "ADMIN").contains(role)
-                    || !"access".equals(jwt.getClaims().get("token_use"))
-                    || !jwt.getAudience().contains("event-relay-dashboard")
+            Object role = jwt.getClaims().get(ROLE_CLAIM);
+            if (!(role instanceof String) || !Set.of(DomainValues.USER, DomainValues.ADMIN).contains(role)
+                    || !ACCESS_TOKEN.equals(jwt.getClaims().get(TOKEN_USE_CLAIM))
+                    || !jwt.getAudience().contains(AUDIENCE)
                     || jwt.getIssuedAt() == null || jwt.getExpiresAt() == null
                     || !jwt.getExpiresAt().isAfter(jwt.getIssuedAt())
                     || jwt.getIssuedAt().isAfter(Instant.now().plusSeconds(30)))

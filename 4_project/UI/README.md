@@ -5,10 +5,10 @@ React 19, TypeScript and Vite. Requires Node 22.12+.
 From the project root:
 
 ```bash
-./run.sh
-./run1.sh
-./run2.sh
-./run0.sh
+./scripts/1_run_infrastructure.sh
+./scripts/2_run_service_a.sh
+./scripts/3_run_service_b.sh
+./scripts/4_run_ui.sh
 ```
 
 Open http://localhost:5173. Company signup requires your name, company name, email and password, and creates the first ADMIN. Existing company members use Sign in on the same page; there is no public normal-user registration or developer/admin-console login.

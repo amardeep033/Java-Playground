@@ -1,0 +1,24 @@
+there is only one screen in menu for audit logs with all audit shown with filter and search and so on , not like company audit logs in user and access currently 
+
+have menu like this in order
+1. overview
+2. monitoring 
+2.1 incoming requests -- from here can jump to events
+2.2 events -- from here can jump to deliveries
+2.3 deliveries -- from here can jump to dead letters
+2.4 dead letters
+3. configuration
+3.1 api key
+3.2 event
+3.3 endpoint (with event mapping)
+4. workspace (only appears in admin login)
+4.1 user and access (no separate app access)
+4.2 applications 
+4.3 audit logs -- shows current app + overall audit logs like user management
+
+Bottom. profile and security as overlay cards not as menu -- directly from profile at bottom 
+
+in list dont have -> , clicking on that column itself should open or jump 
+also on edit open a single form , not like click on Email & role to edit them -- you can have separated out section with save in same card if needed
+have the categories as dropdown 
+also from user -- dont show applications menu 

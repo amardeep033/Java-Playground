@@ -1,0 +1,17 @@
+// N+1 Fix options:
+// - JOIN FETCH: JPQL query explicitly fetches orders + items.
+// - @EntityGraph: repository method declares the fetch plan without custom JPQL.
+// - @BatchSize: query orders first, then Hibernate groups lazy item queries using where order_id in (...).
+
+-----------------------------------
+
+
+| Service and location | Issue found | Fix used |
+|---|---|---|
+| A — [endpoint listing](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-a/src/main/java/com/eventrelay/servicea/endpoint/EndpointService.java) | Loading each endpoint’s lazy `eventTypes` collection could cause one additional query per endpoint. | **`JOIN FETCH`** in [EndpointRepository](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-a/src/main/java/com/eventrelay/servicea/endpoint/EndpointRepository.java). First fetch the paginated endpoint page, then fetch subscriptions for those endpoint IDs in one query. This preserves pagination. |
+| B — [completion feed](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-b/src/main/java/com/eventrelay/serviceb/delivery/persistence/DeliveryStore.java) | The feed fetched delivery IDs, then fetched each delivery and its attempts separately. | **SQL CTE + `LEFT JOIN`**. Select the limited delivery page first, then join its attempts in the same query. This is JDBC SQL, not a Hibernate `JOIN FETCH`. |
+| A — [user creation](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-a/src/main/java/com/eventrelay/servicea/workspace/ClientService.java) | Each selected application was validated with a separate query before creating mappings. | **Bulk `IN` query** to validate all selected applications, followed by a **JDBC batch insert** for the mappings. |
+| A — [delivery projection](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-a/src/main/java/com/eventrelay/servicea/delivery/persistence/DeliveryProjectionStore.java) | Each attempt in a completion was inserted with a separate JDBC update. | **JDBC `batchUpdate`** for the attempt inserts. This improves repeated writes; it is not a lazy-loading N+1 read. |
+
+----------------------------------------
+

@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.auth;
 
+import org.springframework.http.HttpHeaders;
 import com.eventrelay.servicea.common.config.SecurityConfig;
 import com.eventrelay.servicea.ingress.IncomingRequestContext;
 import jakarta.servlet.*;
@@ -46,7 +47,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                             authenticated_user,null,List.of(new SimpleGrantedAuthority("ROLE_"+authenticated_user.role()))));
                 } catch (JwtException | IllegalArgumentException invalid) {
                     IncomingRequestContext.reason(request,IncomingRequestContext.Reason.INVALID_JWT);
-                    response.setHeader("WWW-Authenticate","Bearer error=\"invalid_token\"");
+                    response.setHeader(HttpHeaders.WWW_AUTHENTICATE,"Bearer error=\"invalid_token\"");
                     SecurityConfig.problem(response,401,"Invalid or expired access token");
                     return;
                 }

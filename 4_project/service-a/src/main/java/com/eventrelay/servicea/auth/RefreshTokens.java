@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.auth;
 
+import com.eventrelay.servicea.common.DomainValues;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.sql.Timestamp;
@@ -49,13 +50,13 @@ public class RefreshTokens {
         if (family.revokedAt()!=null) return null;
         Instant now = Instant.now();
         if (roles.isEmpty() || !family.expiresAt().isAfter(now)) {
-            revoke(token.familyId(), roles.isEmpty() ? "ACCOUNT_UNAVAILABLE" : "EXPIRED");
+            revoke(token.familyId(), roles.isEmpty() ? DomainValues.ACCOUNT_UNAVAILABLE : DomainValues.EXPIRED);
             return null;
         }
         boolean used = Boolean.TRUE.equals(db.queryForObject("SELECT used_at IS NOT NULL FROM service_a.refresh_tokens WHERE id=?",Boolean.class,token.id()));
         if (used) {
             // Return instead of throwing: reuse revocation must commit with the failed request.
-            revoke(token.familyId(), "REUSE_DETECTED");
+            revoke(token.familyId(), DomainValues.REUSE_DETECTED);
             return null;
         }
         Instant access_expiry = now.plus(Duration.ofMinutes(minutes));
@@ -68,7 +69,7 @@ public class RefreshTokens {
     @Transactional
     public void logout(String raw) {
         Token token = find(raw);
-        if (token != null) revoke(token.familyId(),"LOGOUT");
+        if (token != null) revoke(token.familyId(),DomainValues.LOGOUT);
     }
     private void revoke(UUID family, String reason) {
         db.update("UPDATE service_a.refresh_token_families SET revoked_at=now(),revocation_reason=? WHERE id=? AND revoked_at IS NULL",reason,family);

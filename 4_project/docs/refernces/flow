@@ -1,0 +1,17 @@
+received_events/replay_requests
+delivery_projections
+outbox_messages
+
+status_inbox (deduplication)
+update delivery_projections
+insert delivery_attempt_projections (auto retries by service B)
+
+--------------------------
+
+service b updates own db and raises completion(success/fail) event only for final status (not for internal retry)
+service a recieves event and updates own db too
+reconcilation is periodic running in service a for missed event and only for final status
+reconcilation strictly only moves to status forward -- we only pick final success or fail with retry exhausted or permanent fail -- have a flag in service b status to know its final  
+dont scan the entire delivery table every minute instead, introduce a reconciliation cursor using timestamp
+
+service a also maintain status as read projection, not the source of truth for latency, reporting, and query efficiency 

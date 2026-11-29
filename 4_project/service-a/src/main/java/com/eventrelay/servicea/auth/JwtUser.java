@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.auth;
 
+import com.eventrelay.servicea.common.DomainValues;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -9,7 +10,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 //token id -- only for tracing -- not used currently
 public record JwtUser(UUID id, String role, UUID tokenId, Instant expiresAt) {
     public boolean admin() {
-        return "ADMIN".equals(role);
+        return DomainValues.ADMIN.equals(role);
     }
 
     public static JwtUser current() {

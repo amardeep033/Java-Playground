@@ -119,7 +119,11 @@ public class EndpointService {
         requireApplication(app_id);
         var spec = ListSearch.<Endpoint>scoped("applicationId", app_id, q, "name", "url", "description");
         spec = activationFilter(spec, status, "enabled");
-        return PageResult.from(endpoints.findAll(spec, page).map(WebhookEndpoint::from));
+        var endpoint_page = endpoints.findAll(spec, page);
+        if (!endpoint_page.isEmpty()) {
+            endpoints.findPageWithEventTypes(app_id, endpoint_page.getContent().stream().map(Endpoint::getId).toList());
+        }
+        return PageResult.from(endpoint_page.map(WebhookEndpoint::from));
     }
 
     private WebhookEndpoint updateEndpointSettings(UUID app_id, UUID endpoint_id, EndpointSettings request) {

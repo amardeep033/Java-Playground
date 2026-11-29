@@ -1,5 +1,8 @@
 package com.eventrelay.servicea.ingress;
 
+import com.eventrelay.servicea.common.DomainValues;
+import com.eventrelay.servicea.common.ApiPaths;
+import com.eventrelay.servicea.common.HttpHeaderNames;
 import com.eventrelay.servicea.ingress.IncomingRequestContext.Reason;
 import com.eventrelay.servicea.ingress.dto.IncomingRequestEntry;
 
@@ -22,7 +25,7 @@ import static com.eventrelay.servicea.ingress.IncomingRequestContext.*;
 @Order(Ordered.HIGHEST_PRECEDENCE + 20) //so that it comes before SecurityCheckFilter(auto called before controller - config is only for startup)
 public class IncomingRequestFilter extends OncePerRequestFilter {
 
-    private static final Pattern PATH = Pattern.compile("/api/v1/applications/([^/]+)/events/?");
+    private static final Pattern PATH = Pattern.compile(ApiPaths.API_V1_APPLICATIONS_APPLICATION_ID_EVENTS.replace("{applicationId}", "([^/]+)") + "/?");
     private static final Logger LOG = LoggerFactory.getLogger(IncomingRequestFilter.class);
     private final IncomingRequestStore store;
 
@@ -55,22 +58,22 @@ public class IncomingRequestFilter extends OncePerRequestFilter {
         Instant received = Instant.now();
         long started = System.nanoTime();
         request.setAttribute(ID, request_id);
-        response.setHeader("X-Request-Id", request_id.toString());
+        response.setHeader(HttpHeaderNames.REQUEST_ID, request_id.toString());
         boolean failed = true;
-        String idempotency_key = request.getHeader("Idempotency-Key");
+        String idempotency_key = request.getHeader(HttpHeaderNames.IDEMPOTENCY_KEY);
         boolean has_key = idempotency_key != null && !idempotency_key.isBlank();
         //`DASHBOARD`, `API_KEY`, `NONE`
-        String auth = request.getHeader("X-API-Key") != null ? "API_KEY" : hasCookie(request) ? "DASHBOARD" : "NONE";
+        String auth = request.getHeader(HttpHeaderNames.API_KEY) != null ? DomainValues.API_KEY : hasCookie(request) ? DomainValues.DASHBOARD : DomainValues.NONE;
 
         // Create the initial audit record before request processing; return 503 if audit storage fails.
         try {
 
             // DB write1: incoming_requests
             store.begin(
-                    new IncomingRequestEntry(request_id, null, requested_app_id, received, 0, 102, "PROCESSING", Reason.PROCESSING.name(),
+                    new IncomingRequestEntry(request_id, null, requested_app_id, received, 0, 102, DomainValues.PROCESSING, Reason.PROCESSING.name(),
                             Reason.PROCESSING.message,
                             null, null, auth, has_key, request.getRemoteAddr(), List.of(), null, null, null),
-                    request.getHeader("X-API-Key"));
+                    request.getHeader(HttpHeaderNames.API_KEY));
         } catch (RuntimeException unavailable) {
             LOG.warn("Unable to initialize incoming request audit ({})", unavailable.getClass().getSimpleName());
             response.setStatus(503);
@@ -86,10 +89,10 @@ public class IncomingRequestFilter extends OncePerRequestFilter {
             failed = false;
         } finally { //coming back to update the final status
             int status = failed ? 500 : response.getStatus();
-            String outcome = status >= 500 ? "ERROR" : status >= 200 && status < 300 ? "ACCEPTED" : "REJECTED";
+            String outcome = status >= 500 ? DomainValues.ERROR : status >= 200 && status < 300 ? DomainValues.ACCEPTED : DomainValues.REJECTED;
             Reason reason = failed ? Reason.SERVER_ERROR
                     : request.getAttribute(REASON) instanceof Reason r ? r : fallback(status);
-            UUID event = outcome.equals("ACCEPTED") && request.getAttribute(EVENT) instanceof UUID value ? value : null;
+            UUID event = outcome.equals(DomainValues.ACCEPTED) && request.getAttribute(EVENT) instanceof UUID value ? value : null;
             @SuppressWarnings("unchecked")
             List<UUID> skipped = request.getAttribute(SKIPPED) instanceof List<?> values ? (List<UUID>) values
                     : List.of();

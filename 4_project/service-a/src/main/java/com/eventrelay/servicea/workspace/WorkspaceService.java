@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.workspace;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.auth.access.ResourceAccess;
 import com.eventrelay.servicea.auth.access.WorkspaceAccess;
 import java.util.*;
@@ -36,6 +37,6 @@ public class WorkspaceService {
     private void requireClientUser(UUID client_id,UUID user_id) {
         var roles=db.queryForList("SELECT role FROM service_a.users WHERE client_id=? AND id=? AND deleted_at IS NULL",String.class,client_id,user_id);
         if(roles.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"User must belong to the application's client");
-        if(!roles.getFirst().equals("USER")) throw new ResponseStatusException(HttpStatus.CONFLICT,"Client ADMIN already has every application; no mapping is needed");
+        if(!roles.getFirst().equals(DomainValues.USER)) throw new ResponseStatusException(HttpStatus.CONFLICT,"Client ADMIN already has every application; no mapping is needed");
     }
 }

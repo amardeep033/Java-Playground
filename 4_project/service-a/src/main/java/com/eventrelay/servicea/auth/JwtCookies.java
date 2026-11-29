@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.auth;
 
+import com.eventrelay.servicea.common.ApiPaths;
 import jakarta.servlet.http.*;
 import java.time.Duration;
 import java.time.Instant;
@@ -51,11 +52,11 @@ public class JwtCookies {
     private void refreshCookie(HttpServletResponse response, String token, long seconds) {
         response.addHeader(HttpHeaders.SET_COOKIE,
                 ResponseCookie.from(REFRESH_NAME, token).httpOnly(true).secure(secure)
-                        .sameSite("Lax").path("/api/v1/auth").maxAge(seconds).build().toString());
+                        .sameSite("Lax").path(ApiPaths.API_V1_AUTH).maxAge(seconds).build().toString());
     }
 
     private void write(HttpServletResponse response, String token, long seconds) {
         response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(NAME, token).httpOnly(true).secure(secure)
-                .sameSite("Lax").path("/api/v1").maxAge(seconds).build().toString());
+                .sameSite("Lax").path(ApiPaths.API_V1).maxAge(seconds).build().toString());
     }
 }

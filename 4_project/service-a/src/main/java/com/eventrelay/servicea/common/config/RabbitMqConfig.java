@@ -15,6 +15,16 @@ public class RabbitMqConfig {
     public static final String DELIVERY_QUEUE = "event-relay.delivery.main";
     public static final String STATUS_QUEUE = "event-relay.status.main";
 
+    public static final String DEAD_EXCHANGE = "event-relay.dead";
+    public static final String RETRY_QUEUE = "event-relay.delivery.retry";
+    public static final String DELIVERY_DLQ = "event-relay.delivery.dlq";
+    public static final String STATUS_DLQ = "event-relay.status.dlq";
+    public static final String DELIVERY_REQUESTED_KEY = "delivery.requested";
+    public static final String DELIVERY_RETRY_KEY = "delivery.retry";
+    public static final String DELIVERY_DEAD_KEY = "delivery.dead";
+    public static final String DELIVERY_COMPLETED_KEY = "delivery.completed";
+    public static final String STATUS_DEAD_KEY = "status.dead";
+
     @Bean
     Declarables topology(@Value("${app.retry-delay-ms:30000}") int retry_delay) {
 
@@ -22,7 +32,7 @@ public class RabbitMqConfig {
         var delivery = new DirectExchange(DELIVERY_EXCHANGE, true, false);
         var retry = new DirectExchange(RETRY_EXCHANGE, true, false);
         var status = new DirectExchange(STATUS_EXCHANGE, true, false);
-        var dead = new DirectExchange("event-relay.dead", true, false);
+        var dead = new DirectExchange(DEAD_EXCHANGE, true, false);
 
         // each queue has "E1 -> r1,r2"
         // each msg has "exchange name" and "routing key"
@@ -31,36 +41,36 @@ public class RabbitMqConfig {
         //A to B request
         var main = QueueBuilder.durable(DELIVERY_QUEUE)
                 .deadLetterExchange(dead.getName())
-                .deadLetterRoutingKey("delivery.dead")
+                .deadLetterRoutingKey(DELIVERY_DEAD_KEY)
                 .build();
 
         //retry in B
-        var delayed = QueueBuilder.durable("event-relay.delivery.retry")
+        var delayed = QueueBuilder.durable(RETRY_QUEUE)
                 .ttl(retry_delay)
                 .deadLetterExchange(delivery.getName())
-                .deadLetterRoutingKey("delivery.requested")
+                .deadLetterRoutingKey(DELIVERY_REQUESTED_KEY)
                 .build();
 
         //dlq in B
-        var dlq = QueueBuilder.durable("event-relay.delivery.dlq")
+        var dlq = QueueBuilder.durable(DELIVERY_DLQ)
                 .build();
 
         //B to A status
         var updates = QueueBuilder.durable(STATUS_QUEUE)
                 .deadLetterExchange(dead.getName())
-                .deadLetterRoutingKey("status.dead")
+                .deadLetterRoutingKey(STATUS_DEAD_KEY)
                 .build();
 
         //B to A status dlq
-        var status_dlq = QueueBuilder.durable("event-relay.status.dlq")
+        var status_dlq = QueueBuilder.durable(STATUS_DLQ)
                 .build();
 
         return new Declarables(delivery, retry, status, dead, main, delayed, dlq, updates, status_dlq,
-                BindingBuilder.bind(main).to(delivery).with("delivery.requested"),
-                BindingBuilder.bind(delayed).to(retry).with("delivery.retry"),
-                BindingBuilder.bind(dlq).to(dead).with("delivery.dead"),
-                BindingBuilder.bind(updates).to(status).with("delivery.completed"),
-                BindingBuilder.bind(status_dlq).to(dead).with("status.dead"));
+                BindingBuilder.bind(main).to(delivery).with(DELIVERY_REQUESTED_KEY),
+                BindingBuilder.bind(delayed).to(retry).with(DELIVERY_RETRY_KEY),
+                BindingBuilder.bind(dlq).to(dead).with(DELIVERY_DEAD_KEY),
+                BindingBuilder.bind(updates).to(status).with(DELIVERY_COMPLETED_KEY),
+                BindingBuilder.bind(status_dlq).to(dead).with(STATUS_DEAD_KEY));
     }
 
     // ExecutorService

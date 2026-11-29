@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.ingress;
 
+import com.eventrelay.servicea.common.ApiPaths;
 import com.eventrelay.servicea.ingress.dto.IncomingRequestEntry;
 import com.eventrelay.servicea.common.dto.PageResult;
 import java.util.UUID;
@@ -20,7 +21,7 @@ public class IncomingRequestController {
 
     // this is for showing the list
     // insertion in db happens via: events -> IncomingRequestFilter -> Security checks -> EventController -> EventIngestionService -> IncomingRequestFilter
-    @GetMapping("/api/v1/applications/{applicationId}/incoming-requests")
+    @GetMapping(ApiPaths.API_V1_APPLICATIONS_APPLICATION_ID_INCOMING_REQUESTS)
     public PageResult<IncomingRequestEntry> application(@PathVariable("applicationId") UUID app_id,
             @RequestParam(defaultValue = "") String status,
             @RequestParam(defaultValue = "") String q, @RequestParam(name = "apiKeyName", defaultValue = "") String api_key_name,

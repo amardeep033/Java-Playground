@@ -1,5 +1,7 @@
 package com.eventrelay.servicea.user;
 
+import com.eventrelay.servicea.common.ApiPaths;
+import org.springframework.http.HttpHeaders;
 import com.eventrelay.servicea.auth.AuthService;
 import com.eventrelay.servicea.auth.JwtCookies;
 import com.eventrelay.servicea.auth.JwtUser;
@@ -15,7 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/v1/users")
+@RequestMapping(ApiPaths.API_V1_USERS)
 public class UserController {
     
     //request dto: Signup, UpdateName, ChangePassword
@@ -41,23 +43,23 @@ public class UserController {
         var user_response = service.registerUser(request);
         var result = auth.login(request.email(), request.password(), http.getRemoteAddr());
         var principal = result.user();
-        response.setHeader("Cache-Control", "no-store");
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         if (principal != null)
             cookies.issue(result.refresh(), http, response);
         return user_response;
     }
 
-    @GetMapping("/{userId}")
+    @GetMapping(ApiPaths.USER_ID)
     public UserResponse get(@PathVariable("userId") UUID user_id) {
         return service.getUser(user_id);
     }
 
-    @PutMapping("/{userId}")
+    @PutMapping(ApiPaths.USER_ID)
     public UserResponse update(@PathVariable("userId") UUID user_id, @Valid @RequestBody UpdateName request) {
         return service.updateUser(user_id, request);
     }
 
-    @PutMapping("/{userId}/password")
+    @PutMapping(ApiPaths.USER_ID_PASSWORD)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changePassword(@PathVariable("userId") UUID user_id, @Valid @RequestBody ChangePassword request,
             HttpServletRequest http, HttpServletResponse response) {
@@ -65,7 +67,7 @@ public class UserController {
         cookies.clear(http, response);
     }
 
-    @DeleteMapping("/{userId}")
+    @DeleteMapping(ApiPaths.USER_ID)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable("userId") UUID user_id, HttpServletRequest http,
             HttpServletResponse response) {

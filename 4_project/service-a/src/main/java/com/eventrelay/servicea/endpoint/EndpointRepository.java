@@ -19,6 +19,10 @@ public interface EndpointRepository extends JpaRepository<Endpoint, UUID>, JpaSp
 
     Optional<Endpoint> findByIdAndApplicationId(UUID endpoint_id, UUID app_id);
 
+    @Query("select distinct e from Endpoint e left join fetch e.eventTypes where e.id in :ids and e.applicationId = :appId")
+    List<Endpoint> findPageWithEventTypes(@org.springframework.data.repository.query.Param("appId") UUID app_id,
+            @org.springframework.data.repository.query.Param("ids") Collection<UUID> ids);
+
     @Modifying
     @Query("update Endpoint k set k.deletedAt = :at where k.applicationId = :appId and k.deletedAt is null")
     int softDeleteByApplicationId(@org.springframework.data.repository.query.Param("appId") UUID app_id, Instant at);

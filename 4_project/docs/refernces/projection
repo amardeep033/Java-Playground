@@ -1,0 +1,9 @@
+Factor	Prefer View	Prefer Projection Table
+Query frequency	Infrequent reports	Frequently accessed reports
+Query cost	Cheap joins and aggregations	Expensive joins, aggregations, calculations
+Data volume	Small/moderate datasets	Large datasets
+Freshness	Must reflect latest committed data	Small, acceptable delay
+Query patterns	Many different filters and combinations	Repeated, predictable report structure
+
+-----------------------------------------
+

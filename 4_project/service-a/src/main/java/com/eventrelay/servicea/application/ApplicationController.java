@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.application;
 
+import com.eventrelay.servicea.common.ApiPaths;
 import com.eventrelay.servicea.application.dto.ApplicationResponse;
 import com.eventrelay.servicea.application.dto.RegisterApplication;
 import com.eventrelay.servicea.application.dto.UpdateApplication;
@@ -12,7 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/v1/users/{userId}/applications")
+@RequestMapping(ApiPaths.API_V1_USERS_USER_ID_APPLICATIONS)
 public class ApplicationController {
 
     // request dto: RegisterApplication, UpdateApplication
@@ -39,18 +40,18 @@ public class ApplicationController {
         return service.listApplications(user_id, q, status, client_id, pageable);
     }
 
-    @GetMapping("/{applicationId}")
+    @GetMapping(ApiPaths.APPLICATION_ID)
     public ApplicationResponse get(@PathVariable("userId") UUID user_id, @PathVariable("applicationId") UUID app_id) {
         return service.getApplication(user_id, app_id);
     }
 
-    @PutMapping("/{applicationId}")
+    @PutMapping(ApiPaths.APPLICATION_ID)
     public ApplicationResponse update(@PathVariable("userId") UUID user_id, @PathVariable("applicationId") UUID app_id,
             @Valid @RequestBody UpdateApplication request) {
         return service.updateApplication(user_id, app_id, request);
     }
 
-    @DeleteMapping("/{applicationId}")
+    @DeleteMapping(ApiPaths.APPLICATION_ID)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable("userId") UUID user_id, @PathVariable("applicationId") UUID app_id) {
         service.deleteApplication(user_id, app_id);

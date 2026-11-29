@@ -129,7 +129,7 @@ public class EventIngestionService {
             command.validate();
 
             // DB write4: outbox_messages
-            outbox.enqueue(message_id, delivery_id, RabbitMqConfig.DELIVERY_EXCHANGE, "delivery.requested", command);
+            outbox.enqueue(message_id, delivery_id, RabbitMqConfig.DELIVERY_EXCHANGE, RabbitMqConfig.DELIVERY_REQUESTED_KEY, command);
         }
         accepted(event_id, !inactive.isEmpty() ? Reason.INACTIVE_ENDPOINTS_SKIPPED
                 : targets.isEmpty() ? Reason.NO_SUBSCRIBERS : Reason.ACCEPTED);

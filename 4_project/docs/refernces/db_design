@@ -1,0 +1,27 @@
+payload at two places : received events(not incoming) and outbox message
+
+--------------------------
+
+- requested_application_id records which app the caller targeted—even if the ID is unknown or invalid.
+- application_id is a foreign key to an existing app. It is NULL when the requested app cannot be 
+
+This preserves rejected-request tracking without breaking the foreign-key constraint.
+
+received_events ---	event_type_id + event_type
+delivery_projections --- endpoint_id + endpoint_url
+incoming_requests --- api_key_id + api_key_name
+audit_logs --- application_id + client_id
+workspace_members --- client_id + user_id + application_id
+delivery_projections --- attempt_count + attempt rows
+
+-------------------------
+
+| `endpoints.is_active` vs `configuration.enabled` | Already one DB column. `enabled` is an API alias, not separately stored state.                                                                          | 🟢 No change                                 |
+| `login_attempts.success`                         | Redundant. Can derive it from `reason = 'SUCCESS'` while preserving the UI response field.                                                              | 🔴 Remove                                    |
+| A's `next_attempt_at`                            | Always NULL under final-only synchronization. Keep B's retry scheduling field.                                                                          | 🔴 Remove from A                             |
+| Unused `deleted_at` fields                       | Cleanup candidates in A's delivery projections, received events and outbox. Currently have query references but no implemented deletion lifecycle.      | 🟡 Remove after reviewing query references   |
+| `delivery_count`                                 | Represents the initial number of destinations, excluding subsequent replays.                                                                            | 🔵 Rename to `initial_delivery_count`        |
+| Projection `updated_at` → `last_synced_at`       | Incorrect rename. Currently contains B's finalization timestamp, not when A synchronized. Record synchronization time separately only if needed.        | 🔵 Rename to `finalized_at`                  |
+| `last_sequence`                                  | Potentially unnecessary with immutable final outcomes and message deduplication. Removing it requires updating the synchronization contract and guards. | 🟡 Review before removing                    |
+| Missing attempt synchronization                  | Already handled. Both RabbitMQ completion messages and REST reconciliation include complete attempt history.                                            | 🟢 No change                                 |
+| Preserving malformed app IDs                     | Malformed input becomes `INVALID_APPLICATION_ID`; the original malformed string is not retained.                                                        | 🟡 Audit gap — consider preserving raw input |

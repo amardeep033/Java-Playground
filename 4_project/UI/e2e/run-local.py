@@ -201,7 +201,7 @@ try:
     else: raise RuntimeError('Test RabbitMQ did not become ready; see '+str(ARTIFACTS))
     # Packages must be built before running this harness; README provides commands.
     sql((ROOT/'service-a/src/main/resources/db/schema.sql').read_text())
-    start('service-a', 'service-a', port_a); start('service_b', 'service-b', port_b)
+    start('service-a', 'service-a', port_a); start('service-b', 'service-b', port_b)
     if not BROWSER_ONLY:
         spec=importlib.util.spec_from_file_location('company_checks',ROOT/'UI/e2e/company-checks.py')
         company=importlib.util.module_from_spec(spec);spec.loader.exec_module(company)

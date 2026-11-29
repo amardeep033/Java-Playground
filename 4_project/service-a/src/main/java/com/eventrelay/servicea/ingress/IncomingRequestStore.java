@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.ingress;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.common.dto.PageResult;
 import com.eventrelay.servicea.ingress.dto.IncomingRequestEntry;
 import com.eventrelay.servicea.common.search.ListSearch;
@@ -94,8 +95,8 @@ public class IncomingRequestStore {
     @Transactional(readOnly = true)
     public PageResult<IncomingRequestEntry> list(UUID app_id, String outcome, String q, String api_key_name,
             String auth_method, Integer http_status, int page, int size) {
-        var outcomes = ListSearch.choices(outcome, Set.of("PROCESSING", "ACCEPTED", "REJECTED", "ERROR"));
-        var credentials = ListSearch.choices(auth_method, Set.of("API_KEY", "DASHBOARD", "NONE"));
+        var outcomes = ListSearch.choices(outcome, Set.of(DomainValues.PROCESSING, DomainValues.ACCEPTED, DomainValues.REJECTED, DomainValues.ERROR));
+        var credentials = ListSearch.choices(auth_method, Set.of(DomainValues.API_KEY, DomainValues.DASHBOARD, DomainValues.NONE));
         if (page < 0 || size < 1 || size > 100 || q.length() > 200 || api_key_name.length() > 120
                 || (http_status != null && (http_status < 100 || http_status > 599)))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid request-history filters or pagination");

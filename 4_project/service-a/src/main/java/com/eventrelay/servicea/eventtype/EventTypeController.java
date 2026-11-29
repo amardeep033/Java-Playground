@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.eventtype;
 
+import com.eventrelay.servicea.common.ApiPaths;
 import com.eventrelay.servicea.common.dto.PageResult;
 import com.eventrelay.servicea.eventtype.dto.Activation;
 import com.eventrelay.servicea.eventtype.dto.EventTypeResponse;
@@ -13,7 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/v1/applications/{applicationId}/event-types")
+@RequestMapping(ApiPaths.API_V1_APPLICATIONS_APPLICATION_ID_EVENT_TYPES)
 public class EventTypeController {
     //request dto: RegisterEventType, UpdateDescription, Activation
     //response dto: EventTypeResponse, PageResult<EventTypeResponse>
@@ -39,24 +40,24 @@ public class EventTypeController {
         return service.listEventTypes(app_id, q, status, pageable);
     }
 
-    @GetMapping("/{eventTypeId}")
+    @GetMapping(ApiPaths.EVENT_TYPE_ID)
     public EventTypeResponse get(@PathVariable("applicationId") UUID app_id, @PathVariable("eventTypeId") UUID event_type_id) {
         return service.getEventType(app_id, event_type_id);
     }
 
-    @PutMapping("/{eventTypeId}")
+    @PutMapping(ApiPaths.EVENT_TYPE_ID)
     public EventTypeResponse update(@PathVariable("applicationId") UUID app_id, @PathVariable("eventTypeId") UUID event_type_id,
             @Valid @RequestBody UpdateDescription request) {
         return service.updateEventType(app_id, event_type_id, request);
     }
 
-    @PutMapping("/{eventTypeId}/activation")
+    @PutMapping(ApiPaths.EVENT_TYPE_ID_ACTIVATION)
     public EventTypeResponse activation(@PathVariable("applicationId") UUID app_id, @PathVariable("eventTypeId") UUID event_type_id,
             @Valid @RequestBody Activation request) {
         return service.setEventTypeActive(app_id, event_type_id, request.active());
     }
 
-    @DeleteMapping("/{eventTypeId}")
+    @DeleteMapping(ApiPaths.EVENT_TYPE_ID)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable("applicationId") UUID app_id, @PathVariable("eventTypeId") UUID event_type_id) {
         service.deleteEventType(app_id, event_type_id);

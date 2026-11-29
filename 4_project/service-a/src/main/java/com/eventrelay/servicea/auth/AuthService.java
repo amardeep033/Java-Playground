@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.auth;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.common.search.ListSearch;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
@@ -39,7 +40,7 @@ public class AuthService {
         Account account = accounts.isEmpty() ? null : accounts.getFirst();
         Instant locked = instant(guard.get("locked_until"));
         if (locked != null && locked.isAfter(now)) {
-            audit(account,hash,ip,"LOCKED");
+            audit(account,hash,ip,DomainValues.LOCKED);
             return new LoginResult(null,429,"Too many login attempts. Try again later.",Math.max(1,Duration.between(now,locked).toSeconds()),null);
         }
         boolean matches = passwords.matches(password, account == null ? dummy : account.password());
@@ -49,11 +50,11 @@ public class AuthService {
             Instant until = failures >= 5 ? now.plusSeconds(900) : null;
             db.update("UPDATE service_a.login_guards SET failures=?,window_started_at=?,locked_until=? WHERE email_hash=?",
                     failures,Timestamp.from(failures==1 ? now : started),until==null?null:Timestamp.from(until),hash);
-            audit(account,hash,ip,"BAD_CREDENTIALS");
+            audit(account,hash,ip,DomainValues.BAD_CREDENTIALS);
             return new LoginResult(null,401,"Email or password is incorrect.",0,null);
         }
         db.update("UPDATE service_a.login_guards SET failures=0,window_started_at=now(),locked_until=NULL WHERE email_hash=?",hash);
-        audit(account,hash,ip,"SUCCESS");
+        audit(account,hash,ip,DomainValues.SUCCESS);
         var authenticated_user = new JwtUser(account.id(),account.role(),UUID.randomUUID(),now.plus(Duration.ofMinutes(minutes)));
         return new LoginResult(authenticated_user,200,null,0,refreshTokens.create(authenticated_user));
     }

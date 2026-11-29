@@ -24,7 +24,6 @@ CREATE TABLE IF NOT EXISTS service_b.deliveries (
 );
 
 CREATE TABLE IF NOT EXISTS service_b.delivery_attempts (
-    id uuid NOT NULL,
     delivery_id uuid NOT NULL,
     attempt_number integer NOT NULL,
     http_status integer,
@@ -34,8 +33,7 @@ CREATE TABLE IF NOT EXISTS service_b.delivery_attempts (
     response_body text,
     content_type character varying(256),
     response_truncated boolean DEFAULT false NOT NULL,
-    CONSTRAINT delivery_attempts_delivery_id_attempt_number_key UNIQUE (delivery_id, attempt_number),
-    CONSTRAINT delivery_attempts_pkey PRIMARY KEY (id),
+    CONSTRAINT delivery_attempts_pkey PRIMARY KEY (delivery_id, attempt_number),
     CONSTRAINT delivery_attempts_delivery_id_fkey FOREIGN KEY (delivery_id) REFERENCES service_b.deliveries(id)
 );
 

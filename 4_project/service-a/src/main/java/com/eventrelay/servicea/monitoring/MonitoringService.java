@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.monitoring;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.monitoring.dto.DeliveryDetails;
 import com.eventrelay.servicea.monitoring.dto.DeliverySummary;
 import com.eventrelay.servicea.monitoring.dto.EventSummary;
@@ -52,7 +53,7 @@ public class MonitoringService {
     public PageResult<EventSummary> events(UUID app_id, String api_key, String status, String q, int page,
             int size) {
         authorization.authorize(app_id, api_key);
-        validate(status, q, page, size, Set.of("PENDING", "SUCCEEDED", "FAILED", "NO_SUBSCRIBERS"));
+        validate(status, q, page, size, Set.of(DomainValues.PENDING, DomainValues.SUCCEEDED, DomainValues.FAILED, DomainValues.NO_SUBSCRIBERS));
         return store.events(app_id, status, q, page, size);
     }
 
@@ -61,7 +62,7 @@ public class MonitoringService {
     public PageResult<DeliverySummary> deliveries(UUID app_id, String api_key, String status, String q,
             UUID event_id, UUID endpoint_id, boolean include_replayed, int page, int size) {
         authorization.authorize(app_id, api_key);
-        validate(status, q, page, size, Set.of("PENDING", "SUCCEEDED", "DEAD"));
+        validate(status, q, page, size, Set.of(DomainValues.PENDING, DomainValues.SUCCEEDED, DomainValues.DEAD));
         return store.deliveries(app_id, status, q, event_id, endpoint_id, include_replayed, page, size);
     }
 
@@ -112,7 +113,7 @@ public class MonitoringService {
                 endpoint.signingSecretEncrypted(), endpoint.signingSecretVersion(), endpoint.rateLimitPerSecond(),
                 endpoint.concurrencyLimit(), endpoint.timeoutMs(), endpoint.maxAttempts(), 1, at, source_delivery_id);
         command.validate();
-        outbox.enqueue(message_id, delivery_id, RabbitMqConfig.DELIVERY_EXCHANGE, "delivery.requested", command);
+        outbox.enqueue(message_id, delivery_id, RabbitMqConfig.DELIVERY_EXCHANGE, RabbitMqConfig.DELIVERY_REQUESTED_KEY, command);
         store.replayRequest(app_id, idempotency_key, delivery_id, at);
         return new ReplayReceipt(delivery_id, original.eventId(), source_delivery_id, at);
     }

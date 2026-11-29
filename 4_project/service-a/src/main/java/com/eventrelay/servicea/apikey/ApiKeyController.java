@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.apikey;
 
+import com.eventrelay.servicea.common.ApiPaths;
 import com.eventrelay.servicea.apikey.dto.ApiKeyDetails;
 import com.eventrelay.servicea.apikey.dto.CreateApiKey;
 import com.eventrelay.servicea.apikey.dto.IssuedApiKey;
@@ -13,7 +14,7 @@ import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/v1/applications/{applicationId}/api-keys")
+@RequestMapping(ApiPaths.API_V1_APPLICATIONS_APPLICATION_ID_API_KEYS)
 public class ApiKeyController {
     
     //request dto: CreateApiKey, UpdateName
@@ -41,24 +42,24 @@ public class ApiKeyController {
         return service.list(app_id, q, status, pageable);
     }
 
-    @GetMapping("/{keyId}")
+    @GetMapping(ApiPaths.KEY_ID)
     public ApiKeyDetails get(@PathVariable("applicationId") UUID app_id, @PathVariable("keyId") UUID api_key_id) {
         return service.get(app_id, api_key_id);
     }
 
-    @PutMapping("/{keyId}")
+    @PutMapping(ApiPaths.KEY_ID)
     public ApiKeyDetails update(@PathVariable("applicationId") UUID app_id, @PathVariable("keyId") UUID api_key_id,
             @Valid @RequestBody UpdateName request) {
         return service.update(app_id, api_key_id, request);
     }
 
-    @DeleteMapping("/{keyId}")
+    @DeleteMapping(ApiPaths.KEY_ID)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revoke(@PathVariable("applicationId") UUID app_id, @PathVariable("keyId") UUID api_key_id) {
         service.revoke(app_id, api_key_id);
     }
 
-    @PostMapping("/{keyId}/rotate")
+    @PostMapping(ApiPaths.KEY_ID_ROTATE)
     public ResponseEntity<IssuedApiKey> rotate(@PathVariable("applicationId") UUID app_id, @PathVariable("keyId") UUID api_key_id) {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
                 .body(service.rotate(app_id, api_key_id));

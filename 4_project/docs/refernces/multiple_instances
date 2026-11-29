@@ -1,0 +1,1 @@
+- It works with N Service B instances, provided they share the same Service B database.

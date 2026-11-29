@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.workspace;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.auth.access.WorkspaceAccess;
 import com.eventrelay.servicea.common.search.ListSearch;
 import com.eventrelay.servicea.user.UserAccount;
@@ -37,7 +38,7 @@ public class ClientService {
         access.clientAdmin(client_id);WorkspaceAccess.validatePage(q,page,size);
         String where="client_id=? AND deleted_at IS NULL AND (lower(name) LIKE ? ESCAPE '!' OR lower(email) LIKE ? ESCAPE '!' OR lower(role) LIKE ? ESCAPE '!')";
         String pattern=ListSearch.pattern(q);
-        var selected=ListSearch.choices(role,Set.of("ADMIN","USER"));
+        var selected=ListSearch.choices(role,Set.of(DomainValues.ADMIN,DomainValues.USER));
         var params=new ArrayList<Object>(List.of(client_id,pattern,pattern,pattern));
         if(!selected.isEmpty()){where+=" AND role IN ("+String.join(",",Collections.nCopies(selected.size(),"?"))+")";params.addAll(selected);}
         long count=db.queryForObject("SELECT count(*) FROM service_a.users WHERE "+where,Long.class,params.toArray());
@@ -55,7 +56,7 @@ public class ClientService {
                 .forEach(row->mapped.computeIfAbsent((UUID)row.get("user_id"),key->new ArrayList<>()).add((UUID)row.get("application_id")));
         }
         var all=apps.stream().map(ApplicationOption::id).toList();
-        rows.forEach(row->row.put("applicationIds",row.get("role").equals("ADMIN")?all:mapped.getOrDefault((UUID)row.get("id"),List.of())));
+        rows.forEach(row->row.put("applicationIds",row.get("role").equals(DomainValues.ADMIN)?all:mapped.getOrDefault((UUID)row.get("id"),List.of())));
         return new UserList(rows,page,size,count,(int)((count+size-1)/size),apps);
     }
     @Transactional
@@ -64,10 +65,17 @@ public class ClientService {
         var account=new UserAccount(request.name().strip(),request.email().strip().toLowerCase(Locale.ROOT),passwords.encode(request.password()));
         account.assignClient(client_id);account.changeRole(request.role());users.saveAndFlush(account);
         var apps=request.applicationIds()==null?Set.<UUID>of():request.applicationIds();
-        if(request.role().equals("ADMIN")&&!apps.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Admins access every application; mappings are unnecessary");
-        for(UUID app_id:apps) {
-            if(!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM service_a.applications WHERE id=? AND client_id=? AND deleted_at IS NULL)",Boolean.class,app_id,client_id))) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Application belongs to another client or is deleted");
-            db.update("INSERT INTO service_a.workspace_members(id,application_id,user_id,client_id) VALUES (?,?,?,?)",UUID.randomUUID(),app_id,account.getId(),client_id);
+        if(request.role().equals(DomainValues.ADMIN)&&!apps.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Admins access every application; mappings are unnecessary");
+        if (!apps.isEmpty()) {
+            var args = new ArrayList<Object>();
+            args.add(client_id);
+            args.addAll(apps);
+            String placeholders = String.join(",", Collections.nCopies(apps.size(), "?"));
+            Long matching = db.queryForObject("SELECT count(*) FROM service_a.applications WHERE client_id=? AND deleted_at IS NULL AND id IN (" + placeholders + ")", Long.class, args.toArray());
+            if (matching == null || matching != apps.size()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Application belongs to another client or is deleted");
+            var batch = new ArrayList<Object[]>();
+            for (UUID app_id : apps) batch.add(new Object[] {UUID.randomUUID(), app_id, account.getId(), client_id});
+            db.batchUpdate("INSERT INTO service_a.workspace_members(id,application_id,user_id,client_id) VALUES (?,?,?,?)", batch);
         }
         audit.writeClient(client_id,"users",account.getId(),"USER_CREATED",Map.of("role",request.role(),"applicationIds",apps));
         return UserResponse.from(account);
@@ -82,7 +90,7 @@ public class ClientService {
             db.update("UPDATE service_a.users SET email=? WHERE id=? AND client_id=?",email,user_id,client_id);
         }
         if(request.role()!=null&&!request.role().equals(old.get("role"))) {
-            if(old.get("role").equals("ADMIN")) requireAnotherAdmin(client_id,user_id);
+            if(old.get("role").equals(DomainValues.ADMIN)) requireAnotherAdmin(client_id,user_id);
             db.update("UPDATE service_a.users SET role=? WHERE id=? AND client_id=?",request.role(),user_id,client_id);
             // Clear old mappings on role changes; demotion never restores earlier access silently.
             db.update("UPDATE service_a.workspace_members SET deleted_at=now() WHERE user_id=? AND deleted_at IS NULL",user_id);
@@ -99,7 +107,7 @@ public class ClientService {
     @Transactional
     public void removeUser(UUID client_id,UUID user_id) {
         lock(client_id);access.clientAdmin(client_id);var old=target(client_id,user_id);
-        if(old.get("role").equals("ADMIN")) requireAnotherAdmin(client_id,user_id);
+        if(old.get("role").equals(DomainValues.ADMIN)) requireAnotherAdmin(client_id,user_id);
         db.update("UPDATE service_a.users SET deleted_at=now() WHERE id=? AND client_id=?",user_id,client_id);
         db.update("UPDATE service_a.refresh_token_families SET revoked_at=now(),revocation_reason='ACCOUNT_DELETED' WHERE user_id=? AND revoked_at IS NULL",user_id);
         db.update("UPDATE service_a.workspace_members SET deleted_at=now() WHERE user_id=? AND deleted_at IS NULL",user_id);

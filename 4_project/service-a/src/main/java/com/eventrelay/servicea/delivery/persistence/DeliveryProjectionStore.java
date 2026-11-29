@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.delivery.persistence;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.delivery.messaging.DeliveryStatusMessage;
 import java.sql.Timestamp;
 import java.util.Set;
@@ -58,20 +59,24 @@ public class DeliveryProjectionStore {
 
         // if existing row already with SUCCEEDED or DEAD, return 
         var current = rows.getFirst();
-        if (Set.of("SUCCEEDED", "DEAD").contains(current.status()) && !current.status().equals(message.status()))
+        if (Set.of(DomainValues.SUCCEEDED, DomainValues.DEAD).contains(current.status()) && !current.status().equals(message.status()))
             return;
 
+        var attempt_rows = new java.util.ArrayList<Object[]>();
         for (var attempt : message.attempts()) {
             // DB write5: insert into delivery_attempt_projections
-            jdbc.update(
+            attempt_rows.add(new Object[] { message.deliveryId(), attempt.attemptNumber(), attempt.httpStatus(),
+                    attempt.error(), Timestamp.from(attempt.startedAt()), Timestamp.from(attempt.completedAt()),
+                    attempt.responseBody(), attempt.contentType(), attempt.responseTruncated() });
+        }
+        if (!attempt_rows.isEmpty()) {
+            jdbc.batchUpdate(
                     "INSERT INTO service_a.delivery_attempt_projections (delivery_id, attempt_number, http_status, error, started_at, completed_at, response_body, content_type, response_truncated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                    message.deliveryId(), attempt.attemptNumber(), attempt.httpStatus(), attempt.error(),
-                    Timestamp.from(attempt.startedAt()), Timestamp.from(attempt.completedAt()), attempt.responseBody(),
-                    attempt.contentType(), attempt.responseTruncated());
+                    attempt_rows);
         }
 
         // just for defense : so that nothing goes wrong -- dont update if seq in db is greater then incoming
-        if (message.sequence() <= current.sequence() || Set.of("SUCCEEDED", "DEAD").contains(current.status()))
+        if (message.sequence() <= current.sequence() || Set.of(DomainValues.SUCCEEDED, DomainValues.DEAD).contains(current.status()))
             return;
 
         // DB write6: update delivery_projections

@@ -1,0 +1,40 @@
+Transaction(Atomicity)	--- no partial operations
+SERIALIZABLE --- Detect conflicts and abort conflicting transactions
+Pessimistic lock --- prevent conflicting operations upfront by making others wait
+
+---------------------
+
+Atomic update --- Simple conditional update or counter
+Optimistic locking ---	Conflicts are rare
+Pessimistic locking ---	Conflicts are frequent or multiple dependent operations require protection
+
+---------------------
+
+-- 1. Start a transaction with SERIALIZABLE isolation
+BEGIN TRANSACTION;
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+-- 2. Check if the seat is available (Returns available = 1)
+SELECT available FROM tickets WHERE seat_id = 101;
+
+-- 3. User A books the seat
+UPDATE tickets SET available = 0 WHERE seat_id = 101;
+
+-- 4. Commit the transaction
+COMMIT;
+
+---------------------
+
+| Code path | Recommendation | Reason |
+| --- | --- | --- |
+| Service A application lock during [event ingestion](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-a/src/main/java/com/eventrelay/servicea/event/EventIngestionService.java:78) | Keep | Acceptance checks application and event-type state, reads subscriptions and creates snapshots. The shared application lock coordinates these steps with configuration changes and deletion. An atomic update of one row alone would not protect that whole decision. |
+| Service A company lock in [ClientService](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-a/src/main/java/com/eventrelay/servicea/workspace/ClientService.java:112) | Keep | It serializes company account changes that check the number of remaining admins. Without a shared lock, two concurrent removals could each see another admin and remove both. |
+| Service A [refresh-token rotation](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-a/src/main/java/com/eventrelay/servicea/auth/RefreshTokens.java:41) | Keep | Rotation coordinates token reuse detection, family revocation, password changes and account deletion across multiple rows. A conditional token update could be part of a redesign, but it is not a drop-in replacement for the user and family locking protocol. |
+| Service B [delivery processing](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-b/src/main/java/com/eventrelay/serviceb/delivery/DeliveryService.java:38) | Keep for now | The delivery row lock prevents concurrent workers from processing the same delivery at once. It is held during the webhook call, which can make duplicates wait and occupy a DB connection. A shorter claim-and-lease design is possible, but would need crash recovery and duplicate-delivery handling. |
+| Both outboxes | Keep the current design | They **already combine** an atomic claim update with `FOR UPDATE SKIP LOCKED`, then use a claim token to guard completion. These techniques complement each other. |
+
+
+-----------------------
+
+
+db lock and claims 

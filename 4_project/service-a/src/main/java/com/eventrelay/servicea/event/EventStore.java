@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.event;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.event.dto.EventAccepted;
 import com.eventrelay.servicea.event.dto.EventDeliveryView;
 import com.eventrelay.servicea.event.dto.EventDetails;
@@ -70,7 +71,7 @@ public class EventStore {
                     try {
                         return new EventDetails(event_id, app_id, rs.getString("event_type"),
                                 mapper.readTree(rs.getString("payload")), rs.getTimestamp("created_at").toInstant(),
-                                "PENDING", List.of(), rs.getObject("incoming_request_id", UUID.class));
+                                DomainValues.PENDING, List.of(), rs.getObject("incoming_request_id", UUID.class));
                     } catch (JsonProcessingException ex) {
                         throw new IllegalStateException("Stored event is invalid", ex);
                     }

@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.user;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.common.persistence.BaseEntity;
 import jakarta.persistence.*;
 import java.util.*;
@@ -26,7 +27,7 @@ public class UserAccount extends BaseEntity {
     private String passwordHash;
 
     @Column(name = "role", nullable = false, length = 16)
-    private String role = "USER";
+    private String role = DomainValues.USER;
 
     //--------------------------------------------------------------
 

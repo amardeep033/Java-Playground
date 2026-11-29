@@ -1,0 +1,1 @@
+At 1,000 messages per second, a 1 KB payload produces approximately 1 MB/s of raw message data, before broker overhead and replication.

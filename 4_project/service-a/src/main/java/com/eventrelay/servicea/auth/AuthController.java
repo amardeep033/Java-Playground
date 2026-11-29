@@ -1,5 +1,7 @@
 package com.eventrelay.servicea.auth;
 
+import com.eventrelay.servicea.common.ApiPaths;
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.user.UserService;
 import com.eventrelay.servicea.user.dto.UserResponse;
 import jakarta.servlet.http.*;
@@ -13,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
-@RequestMapping("/api/v1/auth")
+@RequestMapping(ApiPaths.API_V1_AUTH)
 public class AuthController {
     //request dto: Login
     //response dto: Me (contains UserResponse and Permissions), Map<String, String>, Map<String, Object>, List<Map<String, Object>>
@@ -28,24 +30,24 @@ public class AuthController {
     public record Login(@NotBlank @Email @Size(max=320) String email,@NotBlank @Size(max=128) String password) { }
     public record Permissions(boolean manageUsers,boolean createApplications) { }
     public record Me(UserResponse user,String role,Instant expiresAt,Permissions permissions) { }
-    @GetMapping("/csrf") public ResponseEntity<Map<String,String>> csrf(CsrfToken token) {
+    @GetMapping(ApiPaths.CSRF) public ResponseEntity<Map<String,String>> csrf(CsrfToken token) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("token",token.getToken(),"headerName",token.getHeaderName()));
     }
-    @PostMapping("/login") public ResponseEntity<?> login(@Valid @RequestBody Login login,HttpServletRequest request,HttpServletResponse response) {
+    @PostMapping(ApiPaths.LOGIN) public ResponseEntity<?> login(@Valid @RequestBody Login login,HttpServletRequest request,HttpServletResponse response) {
         return signIn(login,request,response);
     }
     private ResponseEntity<?> signIn(Login login,HttpServletRequest request,HttpServletResponse response) {
         var result=auth.login(login.email(),login.password(),request.getRemoteAddr());
         if(result.user()==null) {
             var builder=ResponseEntity.status(result.status());
-            if(result.retryAfter()>0) builder.header("Retry-After",Long.toString(result.retryAfter()));
+            if(result.retryAfter()>0) builder.header(HttpHeaders.RETRY_AFTER,Long.toString(result.retryAfter()));
             return builder.body(Map.of("status",result.status(),"detail",result.message()));
         }
         var principal=result.user();
         cookies.issue(result.refresh(),request,response);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(me(principal));
     }
-    @PostMapping("/refresh") public ResponseEntity<?> refresh(HttpServletRequest request,HttpServletResponse response) {
+    @PostMapping(ApiPaths.REFRESH) public ResponseEntity<?> refresh(HttpServletRequest request,HttpServletResponse response) {
         var grant=refreshTokens.rotate(cookies.refreshToken(request));
         if(grant==null) {
             cookies.clear(request,response);
@@ -54,7 +56,7 @@ public class AuthController {
         cookies.issue(grant,request,response);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(me(grant.user()));
     }
-    @GetMapping("/me") public Me me() { return me(JwtUser.current()); }
+    @GetMapping(ApiPaths.ME) public Me me() { return me(JwtUser.current()); }
     private Me me(JwtUser authenticated_user) {
         UserResponse account;
         try { account=users.getUser(authenticated_user.id()); }
@@ -62,11 +64,11 @@ public class AuthController {
             if(missing.getStatusCode().value()==404) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Please sign in again.");
             throw missing;
         }
-        boolean admin="ADMIN".equals(account.role());
+        boolean admin=DomainValues.ADMIN.equals(account.role());
         return new Me(account,account.role(),authenticated_user.expiresAt(),new Permissions(admin,admin));
     }
-    @GetMapping("/login-attempts") public List<Map<String,Object>> attempts(@RequestParam(defaultValue="") String q) { return auth.attempts(JwtUser.current().id(),q); }
-    @PostMapping("/logout") @ResponseStatus(HttpStatus.NO_CONTENT)
+    @GetMapping(ApiPaths.LOGIN_ATTEMPTS) public List<Map<String,Object>> attempts(@RequestParam(defaultValue="") String q) { return auth.attempts(JwtUser.current().id(),q); }
+    @PostMapping(ApiPaths.LOGOUT) @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(HttpServletRequest request,HttpServletResponse response) {
         // Revoke the refresh family; copied access JWTs remain valid only until their expiry.
         refreshTokens.logout(cookies.refreshToken(request));

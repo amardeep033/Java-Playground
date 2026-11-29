@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.auth.access;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.auth.JwtUser;
 import java.util.*;
 import org.springframework.http.HttpStatus;
@@ -45,7 +46,7 @@ public class WorkspaceAccess {
     }
 
     public void clientAdmin(UUID client_id) {
-        if (!"ADMIN".equals(clientRole(client_id)))
+        if (!DomainValues.ADMIN.equals(clientRole(client_id)))
             deny();
     }
 
@@ -73,7 +74,7 @@ public class WorkspaceAccess {
                 Boolean.class, app_id, client_id)))
             deny();
         String role = clientRole(client_id);
-        if (role.equals("USER") && !Boolean.TRUE.equals(db.queryForObject(
+        if (role.equals(DomainValues.USER) && !Boolean.TRUE.equals(db.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM service_a.workspace_members WHERE application_id=? AND user_id=? AND client_id=? AND deleted_at IS NULL)",
                 Boolean.class, app_id, JwtUser.current().id(), client_id)))
             deny();
@@ -91,7 +92,7 @@ public class WorkspaceAccess {
     }
 
     public void admin(UUID app_id) {
-        if (!"ADMIN".equals(role(app_id)))
+        if (!DomainValues.ADMIN.equals(role(app_id)))
             deny();
     }
 

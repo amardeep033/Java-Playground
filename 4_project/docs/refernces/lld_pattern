@@ -1,0 +1,12 @@
+The delivery flow has an implicit state machine, although it does not implement the GoF State pattern with separate state classes.
+
+SUCCEEDED and DEAD are terminal: duplicate commands do not send the webhook again. 
+
+A manual replay creates a new delivery linked to the failed one, rather than changing the old delivery’s state.
+The transitions are currently expressed through conditions, status strings and database constraints.
+
+There is no central transition table or State interface, so I would describe this in an interview as an implicit state machine, not claim that the project implements the GoF State pattern. Service A’s projection stays PENDING during retries and receives the final outcome.
+I would keep the current state-machine implementation for now. 
+
+Separate state classes would add indirection for a small number of states. 
+A useful incremental improvement, if the transition rules grow, would be a central transition function with tests for allowed and rejected transitions; that makes the model explicit without requiring a class per state.

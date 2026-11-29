@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.user;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.auth.JwtUser;
 import com.eventrelay.servicea.auth.access.ResourceAccess;
 import com.eventrelay.servicea.common.dto.UpdateName;
@@ -40,7 +41,7 @@ public class UserService {
         var user_account = new UserAccount(request.name().strip(), request.email().strip().toLowerCase(Locale.ROOT),
                 passwords.encode(request.password()));
         user_account.assignClient(client_id);
-        user_account.changeRole("ADMIN");
+        user_account.changeRole(DomainValues.ADMIN);
         return UserResponse.from(users.saveAndFlush(user_account));
     }
 
@@ -90,7 +91,7 @@ public class UserService {
         UUID client_id = db.queryForObject("SELECT client_id FROM service_a.users WHERE id=?", UUID.class, user_id);
         db.queryForList("SELECT id FROM service_a.clients WHERE id=? FOR UPDATE", UUID.class, client_id);
         var user_account = access.lockedUser(user_id);
-        if ("ADMIN".equals(user_account.getRole()) && !Boolean.TRUE.equals(db.queryForObject(
+        if (DomainValues.ADMIN.equals(user_account.getRole()) && !Boolean.TRUE.equals(db.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM service_a.users WHERE client_id=? AND id<>? AND role='ADMIN' AND deleted_at IS NULL)",
                 Boolean.class, client_id, user_id)))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Keep at least one company ADMIN");

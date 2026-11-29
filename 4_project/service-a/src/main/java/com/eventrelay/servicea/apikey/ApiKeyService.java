@@ -1,5 +1,6 @@
 package com.eventrelay.servicea.apikey;
 
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.apikey.dto.ApiKeyDetails;
 import com.eventrelay.servicea.apikey.dto.IssuedApiKey;
 import com.eventrelay.servicea.auth.access.ResourceAccess;
@@ -40,9 +41,9 @@ public class ApiKeyService {
     public PageResult<ApiKeyDetails> list(UUID app_id, String q, String status, Pageable page) {
         requireApplication(app_id);
         var spec = ListSearch.<ApiKey>scoped("applicationId", app_id, q, "name", "keyPrefix");
-        var selected = ListSearch.choices(status, Set.of("ACTIVE", "REVOKED"));
+        var selected = ListSearch.choices(status, Set.of(DomainValues.ACTIVE, DomainValues.REVOKED));
         if (selected.size() == 1)
-            spec = spec.and((root, query, cb) -> selected.getFirst().equals("ACTIVE") ? cb.isNull(root.get("revokedAt"))
+            spec = spec.and((root, query, cb) -> selected.getFirst().equals(DomainValues.ACTIVE) ? cb.isNull(root.get("revokedAt"))
                     : cb.isNotNull(root.get("revokedAt")));
         return PageResult.from(keys.findAll(spec, page).map(ApiKeyDetails::from));
     }

@@ -1,5 +1,7 @@
 package com.eventrelay.servicea.delivery.client;
 
+import com.eventrelay.servicea.common.ApiPaths;
+import com.eventrelay.servicea.common.DomainValues;
 import com.eventrelay.servicea.auth.InternalServiceToken;
 import com.eventrelay.servicea.delivery.messaging.DeliveryStatusMessage;
 import java.time.*;
@@ -28,7 +30,7 @@ public class DeliveryCompletionClient {
     // rest api call to service b (after=time&afterId=id&size=size)
     public List<DeliveryStatusMessage> fetch(Instant after, UUID after_delivery_id, int size) {
         var page = client.get()
-                .uri(uri -> uri.path("/internal/v1/delivery-completions").queryParam("after", after.toString())
+                .uri(uri -> uri.path(ApiPaths.INTERNAL_V1_DELIVERY_COMPLETIONS).queryParam("after", after.toString())
                         .queryParam("afterId", after_delivery_id).queryParam("size", size).build())
                 .headers(headers -> headers.setBearerAuth(token.value())).retrieve().body(Page.class);
         if (page == null || page.items() == null || page.items().size() > size)
@@ -50,7 +52,7 @@ public class DeliveryCompletionClient {
 //       "eventId": "33333333-3333-4333-8333-333333333333",
 //       "applicationId": "44444444-4444-4444-8444-444444444444",
 //       "endpointId": "55555555-5555-4555-8555-555555555555",
-//       "status": "SUCCEEDED",
+//       "status": DomainValues.SUCCEEDED,
 //       "attemptCount": 1,
 //       "sequence": 1,
 //       "httpStatus": 200,

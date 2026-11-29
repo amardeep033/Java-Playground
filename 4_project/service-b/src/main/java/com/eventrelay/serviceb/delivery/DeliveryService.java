@@ -1,11 +1,17 @@
 package com.eventrelay.serviceb.delivery;
 
+import com.eventrelay.serviceb.common.DomainValues;
+import com.eventrelay.serviceb.common.config.RabbitMqConfig;
+import com.eventrelay.serviceb.delivery.client.WebhookSender;
+import com.eventrelay.serviceb.delivery.dto.WebhookResult;
+import com.eventrelay.serviceb.delivery.messaging.*;
+import com.eventrelay.serviceb.delivery.outbox.Outbox;
+import com.eventrelay.serviceb.delivery.persistence.DeliveryStore;
+import com.eventrelay.serviceb.endpoint.EndpointGates;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.eventrelay.serviceb.config.RabbitMqConfig;
-import com.eventrelay.serviceb.messaging.*;
 
 @Service
 public class DeliveryService {
@@ -14,43 +20,121 @@ public class DeliveryService {
     private final EndpointGates gates;
     private final Outbox outbox;
     private final long retryDelay;
-    public DeliveryService(DeliveryStore store, WebhookSender sender, EndpointGates gates, Outbox outbox,
-                           @Value("${app.retry-delay-ms:30000}") long retryDelay) {
-        this.store = store; this.sender = sender; this.gates = gates; this.outbox = outbox; this.retryDelay = retryDelay;
+
+    public DeliveryService(
+            DeliveryStore store,
+            WebhookSender sender,
+            EndpointGates gates,
+            Outbox outbox,
+            @Value("${app.retry-delay-ms:30000}") long retryDelay) {
+        this.store = store;
+        this.sender = sender;
+        this.gates = gates;
+        this.outbox = outbox;
+        this.retryDelay = retryDelay;
     }
-    // The delivery row lock serializes duplicates across workers and instances.
+
     // ACK happens in the listener only after this transaction has committed.
     @Transactional
     public boolean process(DeliveryCommand incoming) {
         incoming.validate();
+
+        // 1. deliveries
+        // The delivery row lock serializes duplicates across workers and instances.
         var delivery = store.lock(incoming);
+
+        // incoming is the command from the current RabbitMQ message.
+        // snapshot(id, command, status, attempts, sequence) is the command stored for the delivery.
         var snapshot = delivery.command();
-        if (!snapshot.eventId().equals(incoming.eventId()) || !snapshot.applicationId().equals(incoming.applicationId())
-                || !snapshot.endpointId().equals(incoming.endpointId())) throw new IllegalArgumentException("Conflicting delivery identity");
-        if (store.seen(incoming.messageId()) || delivery.status().equals("SUCCEEDED") || delivery.status().equals("DEAD")
+
+        // if earlier returned via do nothing, check for conflict because everything should match
+        if (!snapshot.eventId().equals(incoming.eventId())
+                || !snapshot.applicationId().equals(incoming.applicationId())
+                || !snapshot.endpointId().equals(incoming.endpointId()))
+            throw new IllegalArgumentException("Conflicting delivery identity");
+
+        // if already processed, dont resend again
+        if (store.seen(incoming.messageId())
+                || delivery.status().equals(DomainValues.SUCCEEDED)
+                || delivery.status().equals(DomainValues.DEAD)
                 || incoming.attemptNumber() <= delivery.attempts()) {
+            
+            // 2. delivery_inbox
             store.processed(incoming.messageId(), incoming.deliveryId());
-            return delivery.status().equals("DEAD");
+
+            // if dead -- dont requeue
+            return delivery.status().equals(DomainValues.DEAD);
         }
+
         int attempt = delivery.attempts() + 1;
-        if (incoming.attemptNumber() != attempt) throw new IllegalArgumentException("Out-of-order attempt");
-        WebhookSender.Result result;
-        try (var permit = gates.acquire(snapshot.endpointId(), snapshot.rateLimitPerSecond(), snapshot.concurrencyLimit())) {
+        if (incoming.attemptNumber() != attempt)
+            throw new IllegalArgumentException("Out-of-order attempt");
+
+        WebhookResult result;
+        // gate is for rate limit and concurrency limit -- acquire() makes the worker wait until a permit is available
+        // the listener thread waits 
+        try (var permit = gates.acquire(
+                snapshot.endpointId(),
+                snapshot.rateLimitPerSecond(),
+                snapshot.concurrencyLimit())) {
+            
+            // actual delivery
             result = sender.send(snapshot, attempt);
-        } catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new IllegalStateException("Delivery interrupted", ex); }
-        String status = result.succeeded() ? "SUCCEEDED" : result.retryable() && attempt < snapshot.maxAttempts() ? "RETRY_SCHEDULED" : "DEAD";
-        Instant nextAttempt = status.equals("RETRY_SCHEDULED") ? Instant.now().plusMillis(retryDelay) : null;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Delivery interrupted", ex);
+        }
+
+
+        String status = result.succeeded() ? DomainValues.SUCCEEDED : result.retryable() && attempt < snapshot.maxAttempts() ? DomainValues.RETRY_SCHEDULED : DomainValues.DEAD;
+        Instant nextAttempt = status.equals(DomainValues.RETRY_SCHEDULED) ? Instant.now().plusMillis(retryDelay) : null;
+
+        // 3. delivery_attempts
         store.result(delivery, attempt, status, result, nextAttempt);
-        if (!status.equals("RETRY_SCHEDULED")) {
-            var update=store.completion(delivery.id());
+
+        if (!status.equals(DomainValues.RETRY_SCHEDULED)) {
+            // The local variables contain the current attempt’s result, but they don’t contain the full history of earlier attempts
+            var update = store.completion(delivery.id());
             update.validate();
-            outbox.enqueue(update.messageId(),delivery.id(),RabbitMqConfig.STATUS_EXCHANGE,"delivery.completed",update);
+            // 4. outbox_messages
+            outbox.enqueue(
+                    update.messageId(),
+                    delivery.id(),
+                    RabbitMqConfig.STATUS_EXCHANGE,
+                    RabbitMqConfig.DELIVERY_COMPLETED_KEY,
+                    update);
         }
-        if (status.equals("RETRY_SCHEDULED")) {
+
+        // put in retry -- which has ttl and main as dlx -- so auto moved to main
+        if (status.equals(DomainValues.RETRY_SCHEDULED)) {
             var retry = snapshot.forAttempt(attempt + 1);
-            outbox.enqueue(retry.messageId(), delivery.id(), RabbitMqConfig.RETRY_EXCHANGE, "delivery.retry", retry);
+            outbox.enqueue(
+                    retry.messageId(),
+                    delivery.id(),
+                    RabbitMqConfig.RETRY_EXCHANGE,
+                    RabbitMqConfig.DELIVERY_RETRY_KEY,
+                    retry);
         }
+
+        // 2. delivery_inbox
         store.processed(incoming.messageId(), incoming.deliveryId());
-        return status.equals("DEAD");
+        return status.equals(DomainValues.DEAD);
     }
 }
+
+// 1. deliveries - each delivery
+// 2. delivery_inbox - processed incoming message IDs, for duplicate detection -- One delivery can receive multiple messages: the original command, a retry command, and potentially duplicates of either
+// 3. delivery_attempts - each attempt of each delivery
+// 4. outbox_messages - final msg for service a through queue + internal retry (no retry via queue in service a)
+
+// Webhook attempt fails
+//     ↓
+// Service B writes retry message to outbox
+//     ↓
+// Outbox poller publishes to retry exchange
+//     ↓
+// Retry queue holds message until TTL expires
+//     ↓
+// DLX routes expired message to delivery exchange
+//     ↓
+// Main queue → Service B tries again
