@@ -2,112 +2,143 @@ package com.eventrelay.serviceb.delivery.client;
 
 import com.eventrelay.serviceb.common.crypto.SigningSecrets;
 import com.eventrelay.serviceb.delivery.messaging.DeliveryCommand;
-import java.io.*;
-import java.net.http.*;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.*;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.*;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
 class WebhookSenderTest {
-    @Mock SigningSecrets secrets;
-    @Mock HttpClient client;
-    @Mock HttpResponse<InputStream> response;
+    HttpServer server;
     WebhookSender sender;
+    SigningSecrets secrets;
+    AtomicInteger calls;
 
-    @BeforeEach
-    void setup() throws Exception {
-        sender = new WebhookSender(secrets);
-        ReflectionTestUtils.setField(sender, "client", client);
+    @BeforeEach void setup() throws Exception {
+        calls = new AtomicInteger();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/hook", exchange -> {
+            calls.incrementAndGet();
+            assertEquals("v1,test", exchange.getRequestHeaders().getFirst("webhook-signature"));
+            byte[] body = "x".repeat(9000).getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/redirect", exchange -> {
+            exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + server.getAddress().getPort() + "/hook");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        server.createContext("/failure", exchange -> {
+            byte[] body = "unavailable".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(503, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/slow", exchange -> {
+            try { Thread.sleep(1000); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            exchange.close();
+        });
+        server.createContext("/slow-body", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, 1);
+            try { Thread.sleep(500); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            try { exchange.getResponseBody().write('x'); } catch (java.io.IOException ignored) { }
+            exchange.close();
+        });
+        server.start();
+        secrets = mock(SigningSecrets.class);
+        sender = new WebhookSender(secrets, true);
+    }
+    @AfterEach void close() throws Exception { sender.close(); server.stop(0); }
+
+    @Test void sendsToExplicitLocalTestReceiverAndBoundsPreview() throws Exception {
         when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
-        when(client.<InputStream>send(any(), any())).thenReturn(response);
-        when(response.headers())
-                .thenReturn(
-                        HttpHeaders.of(
-                                Map.of("Content-Type", List.of("application/json")),
-                                (a, b) -> true));
-    }
-
-    @AfterEach
-    void close() {
-        sender.close();
-    }
-
-    @Test
-    void responsePreviewIsBoundedWithoutLosingTheHttpOutcome() throws Exception {
-        when(response.statusCode()).thenReturn(200);
-        when(response.body())
-                .thenReturn(
-                        new ByteArrayInputStream(
-                                "x".repeat(9000).getBytes(StandardCharsets.UTF_8)));
-        var result = sender.send(command(2000), 1);
+        var result = sender.send(command(url("/hook")), 1);
         assertTrue(result.succeeded());
         assertTrue(result.responseTruncated());
         assertEquals(4096, result.responseBody().length());
+        assertEquals(1, calls.get());
     }
-
-    @Test
-    void failureIncludesTheActualResponsePreview() throws Exception {
-        when(response.statusCode()).thenReturn(503);
-        when(response.body())
-                .thenReturn(
-                        new ByteArrayInputStream(
-                                "{\"error\":\"try later\"}".getBytes(StandardCharsets.UTF_8)));
-        var result = sender.send(command(2000), 1);
+    @Test void neverFollowsRedirects() throws Exception {
+        when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
+        var result = sender.send(command(url("/redirect")), 1);
+        assertEquals(302, result.httpStatus());
+        assertFalse(result.retryable());
+        assertEquals(0, calls.get());
+    }
+    @Test void blocksLoopbackByDefaultBeforeSending() throws Exception {
+        try (var secure = new WebhookSender(secrets, false)) {
+            var result = secure.send(command(url("/hook")), 1);
+            assertFalse(result.retryable());
+            assertEquals("Webhook destination is not allowed", result.error());
+            assertEquals(0, calls.get());
+            verifyNoInteractions(secrets);
+        }
+    }
+    @Test void blocksDnsAnswerAtConnectionTime() throws Exception {
+        var resolver = new PublicDestinationResolver(false,
+                host -> new java.net.InetAddress[] {java.net.InetAddress.getByName("127.0.0.1")});
+        try (var secure = new WebhookSender(secrets, resolver)) {
+            when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
+            var result = secure.send(command("https://attacker.test/hook"), 1);
+            assertFalse(result.retryable());
+            assertEquals("Webhook destination is not allowed", result.error());
+            assertEquals(0, calls.get());
+        }
+    }
+    @Test void resolvesForEveryAttemptInsteadOfReusingConnection() throws Exception {
+        var resolutions = new AtomicInteger();
+        var resolver = new PublicDestinationResolver(true, host -> {
+            resolutions.incrementAndGet();
+            return new java.net.InetAddress[] {java.net.InetAddress.getByName("127.0.0.1")};
+        });
+        try (var secured = new WebhookSender(secrets, resolver)) {
+            when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
+            assertTrue(secured.send(command(url("/hook")), 1).succeeded());
+            assertTrue(secured.send(command(url("/hook")), 2).succeeded());
+            assertEquals(2, resolutions.get());
+        }
+    }
+    @Test void serverFailureKeepsRetryAndPreviewBehavior() throws Exception {
+        when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
+        var result = sender.send(command(url("/failure")), 1);
+        assertTrue(result.retryable());
+        assertEquals(503, result.httpStatus());
+        assertEquals("unavailable", result.responseBody());
+    }
+    @Test void timeoutCoversEntireRequest() throws Exception {
+        when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
+        assertTimeout(url("/slow"));
+    }
+    @Test void timeoutAlsoCoversResponseBody() throws Exception {
+        when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
+        assertTimeout(url("/slow-body"));
+    }
+    private void assertTimeout(String url) throws Exception {
+        var original = command(url);
+        var shortTimeout = new DeliveryCommand(original.schemaVersion(), original.messageId(), original.deliveryId(),
+                original.eventId(), original.applicationId(), original.endpointId(), original.eventType(), original.url(),
+                original.body(), original.signingSecretEncrypted(), original.signingSecretVersion(),
+                original.rateLimitPerSecond(), original.concurrencyLimit(), 100, original.maxAttempts(),
+                original.attemptNumber(), original.createdAt());
+        long started = System.nanoTime();
+        var result = sender.send(shortTimeout, 1);
         assertTrue(result.retryable());
         assertFalse(result.succeeded());
-        assertEquals("{\"error\":\"try later\"}", result.responseBody());
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 900);
     }
-
-    @Test
-    void readingResponseBodyHonorsTheEndpointTimeout() throws Exception {
-        when(response.statusCode()).thenReturn(200);
-        when(response.body())
-                .thenReturn(
-                        new InputStream() {
-                            @Override
-                            public int read() {
-                                try {
-                                    Thread.sleep(1000);
-                                } catch (InterruptedException ex) {
-                                    Thread.currentThread().interrupt();
-                                }
-                                return -1;
-                            }
-                        });
-        long start = System.nanoTime();
-        var result = sender.send(command(100), 1);
-        assertFalse(result.succeeded());
-        assertTrue(result.retryable());
-        assertEquals("Response read timed out", result.error());
-        assertTrue((System.nanoTime() - start) / 1_000_000 < 900);
-    }
-
-    private DeliveryCommand command(int timeout) {
-        return new DeliveryCommand(
-                1,
-                UUID.randomUUID(),
-                UUID.randomUUID(),
-                UUID.randomUUID(),
-                UUID.randomUUID(),
-                UUID.randomUUID(),
-                "order.created",
-                "https://example.com/hook",
-                "{}",
-                "encrypted",
-                1,
-                10,
-                4,
-                timeout,
-                2,
-                1,
-                Instant.now());
+    private String url(String path) { return "http://127.0.0.1:" + server.getAddress().getPort() + path; }
+    private DeliveryCommand command(String url) {
+        return new DeliveryCommand(1, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                "order.created", url, "{}", "encrypted", 1, 10, 4, 2000, 2, 1, Instant.now());
     }
 }

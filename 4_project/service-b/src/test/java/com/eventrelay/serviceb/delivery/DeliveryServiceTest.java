@@ -109,6 +109,17 @@ class DeliveryServiceTest {
     }
 
     @Test
+    void blockedDestinationBecomesDeadWithoutRetry() throws Exception {
+        when(store.lock(command)).thenReturn(new DeliveryRecord(command.deliveryId(), command, "PENDING", 0, 0));
+        var result = new WebhookResult(null, "Webhook destination is not allowed", false, Instant.now(), Instant.now());
+        when(sender.send(command, 1)).thenReturn(result);
+        when(store.completion(command.deliveryId())).thenReturn(completion("DEAD", 1, null, result.error()));
+        assertTrue(service.process(command));
+        verify(store).result(any(), eq(1), eq("DEAD"), eq(result), isNull());
+        verify(outbox, never()).enqueue(any(), any(), eq("event-relay.retry"), any(), any());
+    }
+
+    @Test
     void futureAttemptIsRejectedBeforeSending() {
         var future = command.forAttempt(3);
         when(store.lock(future))
@@ -145,7 +156,7 @@ class DeliveryServiceTest {
             assertFalse(WebhookSender.retryable(code));
     }
 
-    private DeliveryStatusMessage completion(String status, int count, int http, String error) {
+    private DeliveryStatusMessage completion(String status, int count, Integer http, String error) {
         var now = Instant.now();
         var attempts =
                 IntStream.rangeClosed(1, count)
@@ -153,7 +164,7 @@ class DeliveryServiceTest {
                                 i ->
                                         new DeliveryStatusMessage.Attempt(
                                                 i,
-                                                i == count ? http : 503,
+                                                i == count ? http : Integer.valueOf(503),
                                                 i == count ? error : "HTTP 503",
                                                 now,
                                                 now,

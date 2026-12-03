@@ -1,0 +1,49 @@
+- SSRF (Server-Side Request Forgery) protection is critical because customers control the destination URL, but your infrastructure makes the HTTP request
+- Without protection, a malicious customer could register a webhook URL pointing to your internal services, Kubernetes endpoints, cloud metadata services or private network.
+
+----------------------
+
+- Validate webhook URL during endpoint creation and modification
+- Validate DNS and destination IP before every delivery attempt
+- Restrict outbound network access to internal and sensitive resources
+
+1. Validation in Service A alone is not sufficient because DNS records can change between endpoint registration and actual delivery.
+
+Validation	Rule
+Protocol	Only allow HTTPS in production
+Port	Only allow 443 initially
+URL format	Must be a valid, absolute URL
+Hostname	Must be present
+User credentials	Reject URLs containing username or password
+Localhost	Reject
+Direct IP addresses	Reject initially to simplify the policy
+DNS resolution	Check all resolved IPv4 and IPv6 addresses
+Private/reserved IP	Reject
+URL fragment	Reject
+
+2. Block all non-publicly routable IP ranges, including the following:
+IP range	Reason
+127.0.0.0/8	Loopback
+10.0.0.0/8	Private network
+172.16.0.0/12	Private network
+192.168.0.0/16	Private network
+169.254.0.0/16	Link-local and cloud metadata
+100.64.0.0/10	Carrier-grade NAT
+0.0.0.0/8	Special-use network
+224.0.0.0/4	Multicast
+240.0.0.0/4	Reserved
+::1/128	IPv6 loopback
+fc00::/7	IPv6 private network
+fe80::/10	IPv6 link-local
+ff00::/8	IPv6 multicast
+::/128	IPv6 unspecified
+Use a maintained IP classification policy rather than relying solely on Java's isSiteLocalAddress().
+
+3. Prevent DNS rebinding: DNS pinning.
+
+- Disable automatic redirects.
+- Treat HTTP 3xx as an unsuccessful delivery.
+- Do not forward webhook payloads or signing headers to redirected destinations.
+
+----------------------
+

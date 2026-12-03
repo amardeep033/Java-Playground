@@ -17,6 +17,7 @@ import com.eventrelay.servicea.eventtype.EventTypeRepository;
 import com.eventrelay.servicea.workspace.AuditLogs;
 import java.net.URI;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -32,14 +33,17 @@ public class EndpointService {
     private final ResourceAccess access;
     private final SecretEncryption encryption;
     private final AuditLogs audit;
+    private final boolean allowLoopback;
 
     public EndpointService(EndpointRepository endpoints, EventTypeRepository event_types, ResourceAccess access,
-            SecretEncryption encryption, AuditLogs audit) {
+            SecretEncryption encryption, AuditLogs audit,
+            @Value("${app.webhook.allow-loopback:false}") boolean allowLoopback) {
         this.endpoints = endpoints;
         this.eventTypes = event_types;
         this.access = access;
         this.encryption = encryption;
         this.audit = audit;
+        this.allowLoopback = allowLoopback;
     }
 
     @Transactional
@@ -129,12 +133,14 @@ public class EndpointService {
     private WebhookEndpoint updateEndpointSettings(UUID app_id, UUID endpoint_id, EndpointSettings request) {
         access.lockedApplication(app_id);
         var endpoint = endpoints.findByIdAndApplicationId(endpoint_id, app_id).orElseThrow(() -> notFound("Endpoint"));
-        if (request.url() != null && !endpoint.getUrl().equals(request.url())) {
-            access.workspaceAdmin(app_id);
+        if (request.url() != null) {
             validateUrl(request.url());
-            audit.write(app_id, "endpoints", endpoint_id, "ENDPOINT_UPDATED",
-                    Map.of("field", "url", "old", endpoint.getUrl(), "new", request.url()));
-            endpoint.updateUrl(request.url());
+            if (!endpoint.getUrl().equals(request.url())) {
+                access.workspaceAdmin(app_id);
+                audit.write(app_id, "endpoints", endpoint_id, "ENDPOINT_UPDATED",
+                        Map.of("field", "url", "old", endpoint.getUrl(), "new", request.url()));
+                endpoint.updateUrl(request.url());
+            }
         }
         if (request.eventTypeIds() != null) {
             var subscriptions = eventTypes.findAllById(request.eventTypeIds());
@@ -192,17 +198,28 @@ public class EndpointService {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, resource + " not found");
     }
 
-    private static void validateUrl(String url) {
+    private void validateUrl(String url) {
         try {
             var uri = URI.create(url);
-            if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
-                    || uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null
-                    || uri.getPort() > 65535 || uri.getPort() == 0) {
+            String host = uri.getHost();
+            if (!uri.isAbsolute() || host == null || uri.getUserInfo() != null || uri.getFragment() != null
+                    || host.contains("%")) {
                 throw new IllegalArgumentException();
             }
+            String normalized = host.toLowerCase(Locale.ROOT);
+            String unwrapped = normalized.replace("[", "").replace("]", "");
+            boolean localTest = allowLoopback && (unwrapped.equals("127.0.0.1") || unwrapped.equals("::1"));
+            boolean directIp = unwrapped.contains(":") || unwrapped.matches("[0-9.]+") || unwrapped.matches("0x[0-9a-f]+");
+            boolean localhost = normalized.replaceAll("\\.$", "").equals("localhost")
+                    || normalized.replaceAll("\\.$", "").endsWith(".localhost");
+            if (localTest) {
+                if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                        || uri.getPort() == 0 || uri.getPort() > 65535) throw new IllegalArgumentException();
+            } else if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getPort() != -1 && uri.getPort() != 443
+                    || directIp || localhost) throw new IllegalArgumentException();
         } catch (IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "URL must be HTTP(S) with a valid host, without credentials or fragment");
+                    "URL must use HTTPS on port 443 with a public hostname, without credentials or fragment");
         }
     }
 

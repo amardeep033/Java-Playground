@@ -11,7 +11,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Globe2, Plus, KeyRound, Pencil } from "lucide-react";
 import { endpointsApi } from "./api";
-import { endpointSchema, type EndpointValues } from "./schemas";
+import { endpointSchema, webhookUrlHint, webhookUrlServerError, type EndpointValues } from "./schemas";
 import { useWorkspace } from "@/app/layouts/workspace-layout";
 import { PageHeader } from "@/components/shared/page-header";
 import { DataTable } from "@/components/shared/data-table";
@@ -61,6 +61,7 @@ function CreateEndpoint({
   return (
     <form
       className="form-stack"
+      noValidate
       onSubmit={handleSubmit((value) => mutation.mutate(value))}
     >
       <Field
@@ -77,14 +78,15 @@ function CreateEndpoint({
       <Field
         id="endpoint-url"
         label="Destination URL"
-        error={errors.url?.message}
+        error={errors.url?.message ?? webhookUrlServerError(mutation.error)}
+        hint={webhookUrlHint}
       >
         <Input
           id="endpoint-url"
           type="url"
           placeholder="https://api.example.com/webhooks"
           autoFocus
-          {...register("url")}
+          {...register("url", { onChange: () => mutation.reset() })}
         />
       </Field>
       <Field
@@ -101,7 +103,7 @@ function CreateEndpoint({
       <Field id="create-subscriptions" label="Event subscriptions" error={errors.eventTypeIds?.message}>
         <SubscriptionSelect id="create-subscriptions" appId={app!.id} selected={selected} onChange={ids=>setValue("eventTypeIds",ids,{shouldValidate:true})}/>
       </Field>
-      <ErrorMessage error={mutation.error} />
+      <ErrorMessage error={webhookUrlServerError(mutation.error) ? null : mutation.error} />
       <div className="dialog-actions">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancel

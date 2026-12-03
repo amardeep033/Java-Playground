@@ -104,7 +104,7 @@ def start(folder, artifact, port):
     logfiles.append(log)
     process = subprocess.Popen(['java', '-jar', str(ROOT / folder / 'target' / (artifact + '-0.0.1-SNAPSHOT.jar')),
             f'--server.port={port}', f'--spring.rabbitmq.port={broker_port}', '--app.retry-delay-ms=300', '--app.outbox.poll-delay-ms=100',
-            f'--spring.datasource.url=jdbc:postgresql://localhost:5432/{DATABASE}', f'--app.signing.key-file={ARTIFACTS}/signing.key', f'--app.auth.key-file={ARTIFACTS}/auth.key',f'--app.internal.key-file={ARTIFACTS}/internal.key',f'--app.reconciliation.service-b-url=http://127.0.0.1:{port_b}','--app.reconciliation.poll-delay-ms=1000','--app.reconciliation.initial-delay-ms=1000'],
+            f'--spring.datasource.url=jdbc:postgresql://localhost:5432/{DATABASE}', f'--app.signing.key-file={ARTIFACTS}/signing.key', f'--app.auth.key-file={ARTIFACTS}/auth.key',f'--app.internal.key-file={ARTIFACTS}/internal.key',f'--app.reconciliation.service-b-url=http://127.0.0.1:{port_b}','--app.reconciliation.poll-delay-ms=1000','--app.reconciliation.initial-delay-ms=1000', '--app.webhook.allow-loopback=true'],
             cwd=ROOT/folder, stdout=log, stderr=subprocess.STDOUT)
     processes.append(process)
     for _ in range(180):

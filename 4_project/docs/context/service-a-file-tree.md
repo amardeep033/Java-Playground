@@ -70,7 +70,7 @@
 | 59 | endpoint | `endpoint/EndpointDeliveryConfig.java` | 🔴 |
 | 60 | endpoint | `endpoint/EndpointDeliveryReader.java` | 🔴 |
 | 61 | endpoint | `endpoint/EndpointRepository.java` | 🔴 |
-| 62 | endpoint | `endpoint/EndpointService.java` | 🔴 |
+| 62 | endpoint | `endpoint/EndpointService.java` | 🟡 |
 
 
 | 63 | event | `event/dto/IngestRequest.java` | 🟢 |

@@ -53,3 +53,5 @@ List filters live in column headers and close on outside click/Escape. Status se
 Endpoint writes use two PUT routes: common metadata/delivery configuration, and ADMIN-only activation/destination/subscriptions. Event-type pickers load more options on scroll, with search and no pagination buttons. API-key status is in the editor header; revocation remains irreversible and requires confirmation.
 
 For a focused UI rerun after backend contracts pass: `python3 UI/e2e/run-local.py --browser-only polish.spec.ts` (from the project root, Node 22+ on PATH). It still uses disposable services/data.
+
+Webhook URLs must use HTTPS on port 443 with a hostname; direct IP addresses and localhost names are rejected. Service B checks all resolved addresses on each delivery attempt and does not follow redirects. For local webhook receivers at `127.0.0.1` or `[::1]`, start **both services** with `WEBHOOK_ALLOW_LOOPBACK=true`. This development-only setting permits explicit loopback IP URLs and ports; public deployments should leave it unset. A destination blocked at delivery becomes a permanently failed delivery.

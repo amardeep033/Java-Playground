@@ -52,7 +52,7 @@ class EndpointPageDatabaseTest {
         entityManager.clear();
         var stats = entityManager.getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
         stats.clear();
-        var service = new EndpointService(endpoints, eventTypes, mock(ResourceAccess.class), mock(SecretEncryption.class), mock(AuditLogs.class));
+        var service = new EndpointService(endpoints, eventTypes, mock(ResourceAccess.class), mock(SecretEncryption.class), mock(AuditLogs.class), false);
         var page = service.listEndpoints(app, "", "", PageRequest.of(0, 2, Sort.by("name")));
         assertEquals(4, page.totalElements());
         assertEquals(java.util.List.of("endpoint-0", "endpoint-1"), page.items().stream().map(e -> e.name()).toList());
