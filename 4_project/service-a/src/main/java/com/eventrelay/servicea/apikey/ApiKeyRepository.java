@@ -14,6 +14,8 @@ public interface ApiKeyRepository extends JpaRepository<ApiKey, UUID>, JpaSpecif
 
     Optional<ApiKey> findByKeyHashAndRevokedAtIsNull(String key_hash);
 
+    boolean existsByIdAndApplicationIdAndRevokedAtIsNull(UUID id, UUID applicationId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select k from ApiKey k where k.id = :id and k.applicationId = :applicationId")
     Optional<ApiKey> findForUpdate(@org.springframework.data.repository.query.Param("id") UUID api_key_id, @org.springframework.data.repository.query.Param("applicationId") UUID app_id);

@@ -82,21 +82,27 @@ public class ApiKeyService {
     }
 
     // Authentication boundary for ingestion and event-status reads.
-    public UUID authenticate(String api_key) {
+    public ApiKeyPrincipal authenticatePrincipal(String api_key) {
         if (api_key == null || !api_key.matches("er_[A-Za-z0-9_-]{43}")) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid API key");
         }
         // Only unrevoked key hashes authenticate. Revocation takes effect on the
         // next API-key request; it neither invalidates dashboard JWTs nor cancels
         // queued deliveries.
-        UUID app_id = keys.findByKeyHashAndRevokedAtIsNull(hash(api_key)).map(ApiKey::getApplicationId)
+        ApiKey key = keys.findByKeyHashAndRevokedAtIsNull(hash(api_key))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid API key"));
+        UUID app_id = key.getApplicationId();
         try {
             access.application(app_id);
         } catch (ResponseStatusException ex) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid API key");
         }
-        return app_id;
+        return new ApiKeyPrincipal(key.getId(), app_id);
+    }
+
+    public void requireActive(ApiKeyPrincipal key) {
+        if (!keys.existsByIdAndApplicationIdAndRevokedAtIsNull(key.id(), key.applicationId()))
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid API key");
     }
 
     private IssuedApiKey issue(UUID app_id, String name) {

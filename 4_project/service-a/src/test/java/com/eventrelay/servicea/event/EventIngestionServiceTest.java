@@ -4,6 +4,9 @@ import com.eventrelay.servicea.event.dto.EventAccepted;
 import com.eventrelay.servicea.event.dto.IngestRequest;
 
 import com.eventrelay.servicea.apikey.ApiKeyService;
+import com.eventrelay.servicea.apikey.ApiKeyPrincipal;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import com.eventrelay.servicea.common.security.ApplicationAuthorization;
 import com.eventrelay.servicea.application.Application;
 import com.eventrelay.servicea.auth.access.ResourceAccess;
@@ -42,10 +45,10 @@ class EventIngestionServiceTest {
     UUID appId = UUID.randomUUID();
     UUID typeId = UUID.randomUUID();
     EventIngestionService service;
-    @BeforeEach void setUp() { service = new EventIngestionService(new ApplicationAuthorization(keys, access), access, types, new EndpointDeliveryReader(endpoints), store, deliveries, outbox, mapper); }
+    @BeforeEach void setUp() { principal(appId); service = new EventIngestionService(new ApplicationAuthorization(keys, access), access, types, new EndpointDeliveryReader(endpoints), store, deliveries, outbox, mapper); }
 
     @Test void sameKeyAndReorderedJsonReturnOriginalReceiptWithoutPublishing() throws Exception {
-        when(keys.authenticate("key")).thenReturn(appId);
+
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest("order.created\n{\"a\":1,\"b\":2}".getBytes(StandardCharsets.UTF_8)));
         var receipt = new EventAccepted(UUID.randomUUID(), "order.created", 1, Instant.now());
@@ -54,14 +57,14 @@ class EventIngestionServiceTest {
         verifyNoInteractions(outbox, types, endpoints);
     }
     @Test void keyReuseWithDifferentPayloadIsConflict() throws Exception {
-        when(keys.authenticate("key")).thenReturn(appId);
+
         when(store.existing(appId, "same")).thenReturn(Optional.of(new EventStore.Stored("different", new EventAccepted(UUID.randomUUID(), "order.created", 1, Instant.now()))));
         var error = assertThrows(ResponseStatusException.class, () -> service.receive(appId, "key", "same", new IngestRequest("order.created", mapper.createObjectNode())));
         assertEquals(409, error.getStatusCode().value());
         verifyNoInteractions(outbox);
     }
     @Test void endpointSnapshotAndEventAreEnqueuedInTheSameServiceOperation() {
-        when(keys.authenticate("key")).thenReturn(appId);
+
         when(access.lockedApplication(appId)).thenReturn(new Application(UUID.randomUUID(),"Test"));
         var type = type();
         when(types.findByApplicationIdAndName(appId, "order.created")).thenReturn(Optional.of(type));
@@ -82,7 +85,7 @@ class EventIngestionServiceTest {
         verify(store).save(eq(receipt.id()), eq(appId), eq(typeId), eq("order.created"), eq("new"), anyString(), anyString(), eq(1), any());
     }
     @Test void unsignedLegacyEndpointIsRejectedBeforePersistence() {
-        when(keys.authenticate("key")).thenReturn(appId);
+
         when(access.lockedApplication(appId)).thenReturn(new Application(UUID.randomUUID(),"Test"));
         var type = type();
         when(types.findByApplicationIdAndName(appId, "order.created")).thenReturn(Optional.of(type));
@@ -93,16 +96,29 @@ class EventIngestionServiceTest {
         verifyNoInteractions(outbox);
     }
     @Test void anotherApplicationsKeyCannotPublish() {
-        when(keys.authenticate("key")).thenReturn(UUID.randomUUID());
+        principal(UUID.randomUUID());
         var error = assertThrows(ResponseStatusException.class, () -> service.receive(appId, "key", "new", new IngestRequest("order.created", mapper.createObjectNode())));
         assertEquals(403, error.getStatusCode().value());
-        verifyNoInteractions(store, outbox, access);
+        verifyNoInteractions(store, outbox);
     }
     @Test void missingIdempotencyKeyIsRejected() {
-        when(keys.authenticate("key")).thenReturn(appId);
+
         var error = assertThrows(ResponseStatusException.class, () -> service.receive(appId, "key", null, new IngestRequest("order.created", mapper.createObjectNode())));
         assertEquals(400, error.getStatusCode().value());
         verifyNoInteractions(store, outbox);
+    }
+    @Test void revokedKeyIsRejectedAfterApplicationLock() {
+        doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED)).when(keys).requireActive(any());
+        var error = assertThrows(ResponseStatusException.class, () -> service.receive(appId, "key", "new", new IngestRequest("order.created", mapper.createObjectNode())));
+        assertEquals(401, error.getStatusCode().value());
+        var order = inOrder(access, keys);
+        order.verify(access).lockedApplication(appId);
+        order.verify(keys).requireActive(any());
+        verifyNoInteractions(store, outbox);
+    }
+    @AfterEach void clearPrincipal() { SecurityContextHolder.clearContext(); }
+    private void principal(UUID appId) {
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(new ApiKeyPrincipal(UUID.randomUUID(), appId), null, List.of()));
     }
     private EventType type() {
         var type = new EventType(appId, "order.created", null);

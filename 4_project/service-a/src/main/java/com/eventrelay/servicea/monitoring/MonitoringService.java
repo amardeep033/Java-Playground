@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -50,33 +51,33 @@ public class MonitoringService {
 
     // ------------------------------------------------------------------
 
+    @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
     public PageResult<EventSummary> events(UUID app_id, String api_key, String status, String q, int page,
             int size) {
-        authorization.authorize(app_id, api_key);
         validate(status, q, page, size, Set.of(DomainValues.PENDING, DomainValues.SUCCEEDED, DomainValues.FAILED, DomainValues.NO_SUBSCRIBERS));
         return store.events(app_id, status, q, page, size);
     }
 
     // ------------------------------------------------------------------
 
+    @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
     public PageResult<DeliverySummary> deliveries(UUID app_id, String api_key, String status, String q,
             UUID event_id, UUID endpoint_id, boolean include_replayed, int page, int size) {
-        authorization.authorize(app_id, api_key);
         validate(status, q, page, size, Set.of(DomainValues.PENDING, DomainValues.SUCCEEDED, DomainValues.DEAD));
         return store.deliveries(app_id, status, q, event_id, endpoint_id, include_replayed, page, size);
     }
 
+    @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
     public DeliveryDetails delivery(UUID app_id, UUID delivery_id, String api_key) {
-        authorization.authorize(app_id, api_key);
         var delivery = store.delivery(app_id, delivery_id).orElseThrow(() -> ResourceAccess.notFound("Delivery"));
         return new DeliveryDetails(delivery, store.requestBody(delivery_id), store.attempts(delivery_id));
     }
 
     @Transactional
+    @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
     public ReplayReceipt replay(UUID app_id, UUID source_delivery_id, String api_key, String idempotency_key) {
         
-        // check1: Before locking: reject unauthorized requests early
-        authorization.authorize(app_id, api_key);
+        // check1: @PreAuthorize rejects unauthorized requests before locking
 
         if (idempotency_key == null || idempotency_key.isBlank() || idempotency_key.length() > 200)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Idempotency-Key must contain 1–200 characters");
@@ -120,8 +121,8 @@ public class MonitoringService {
 
     // ------------------------------------------------------------------
 
+    @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
     public MonitoringSummary summary(UUID app_id, String api_key) {
-        authorization.authorize(app_id, api_key);
         return store.summary(app_id);
     }
 

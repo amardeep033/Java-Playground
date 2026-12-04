@@ -1,6 +1,7 @@
 package com.eventrelay.servicea.common.security;
 
 import com.eventrelay.servicea.apikey.ApiKeyService;
+import com.eventrelay.servicea.apikey.ApiKeyPrincipal;
 import com.eventrelay.servicea.auth.JwtUser;
 import com.eventrelay.servicea.auth.access.ResourceAccess;
 import java.time.Instant;
@@ -50,16 +51,15 @@ class ApplicationAuthorizationTest {
 
     @Test
     void validApiKeyForApplicationIsAccepted() {
-        when(keys.authenticate("key")).thenReturn(appId);
+        var principal = apiKey(appId);
         authorization.authorize(appId, "key");
-        verify(keys).authenticate("key");
+        verify(keys).requireActive(principal);
         verifyNoInteractions(access);
     }
 
     @Test
     void anotherApplicationsKeyIsForbiddenEvenWithDashboardPrincipal() {
-        dashboardUser();
-        when(keys.authenticate("key")).thenReturn(UUID.randomUUID());
+        apiKey(UUID.randomUUID());
         var failure = assertThrows(ResponseStatusException.class, () -> authorization.authorize(appId, "key"));
         assertEquals(403, failure.getStatusCode().value());
         verifyNoInteractions(access);
@@ -69,18 +69,21 @@ class ApplicationAuthorizationTest {
     @ValueSource(strings = {"invalid", "", " "})
     void invalidExplicitKeyNeverFallsBackToDashboard(String key) {
         dashboardUser();
-        var rejected = new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid API key");
-        when(keys.authenticate(key)).thenThrow(rejected);
-        assertSame(rejected, assertThrows(ResponseStatusException.class, () -> authorization.authorize(appId, key)));
+        assertEquals(401, assertThrows(ResponseStatusException.class, () -> authorization.authorize(appId, key)).getStatusCode().value());
         verifyNoInteractions(access);
     }
 
     @Test
     void missingCredentialsAreRejected() {
-        when(keys.authenticate(null)).thenThrow(new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         var failure = assertThrows(ResponseStatusException.class, () -> authorization.authorize(appId, null));
         assertEquals(401, failure.getStatusCode().value());
         verifyNoInteractions(access);
+    }
+
+    private ApiKeyPrincipal apiKey(UUID applicationId) {
+        var key = new ApiKeyPrincipal(UUID.randomUUID(), applicationId);
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(key, null, List.of()));
+        return key;
     }
 
     private void dashboardUser() {

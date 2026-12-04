@@ -5,6 +5,8 @@ import com.eventrelay.servicea.common.HttpHeaderNames;
 import org.springframework.http.HttpHeaders;
 import com.eventrelay.servicea.auth.JwtAuthenticationFilter;
 import com.eventrelay.servicea.auth.JwtTokens;
+import com.eventrelay.servicea.apikey.ApiKeyAuthenticationFilter;
+import com.eventrelay.servicea.apikey.ApiKeyService;
 import com.eventrelay.servicea.ingress.IncomingRequestContext;
 import jakarta.servlet.http.*;
 import java.io.IOException;
@@ -13,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -22,12 +25,13 @@ import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfException;
 
 @Configuration
+@EnableMethodSecurity
 public class SecurityConfig {
 
     // S1: SecurityFilterChain adds the middleware functionality
     @Bean
     //tokens our own - passed to JwtAuthenticationFilter
-    SecurityFilterChain security(HttpSecurity http, JwtTokens tokens, CookieCsrfTokenRepository csrf) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, JwtTokens tokens, CookieCsrfTokenRepository csrf, ApiKeyService keys) throws Exception {
         // stateless, disable defaults, request matcher, exception handling and add filter before
         http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .formLogin(f -> f.disable())
@@ -39,7 +43,7 @@ public class SecurityConfig {
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.POST, ApiPaths.API_V1_USERS, ApiPaths.API_V1_AUTH_LOGIN, ApiPaths.API_V1_AUTH_LOGOUT,ApiPaths.API_V1_AUTH_REFRESH).permitAll()
                         .requestMatchers(HttpMethod.GET, ApiPaths.API_V1_AUTH_CSRF).permitAll()
-                        .requestMatchers(SecurityConfig::keyRequest).permitAll()
+                        .requestMatchers(SecurityConfig::keyRequest).authenticated()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint((req, res, error) -> {
                     res.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
@@ -52,14 +56,15 @@ public class SecurityConfig {
                     problem(res, 403, "You do not have access to this resource.");
                 }))
                 //JwtAuthenticationFilter: OncePerRequestFilter
-                .addFilterBefore(new JwtAuthenticationFilter(tokens), UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(new JwtAuthenticationFilter(tokens), UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(new ApiKeyAuthenticationFilter(keys), JwtAuthenticationFilter.class);
         return http.build();
     }
 
-    //utility fn for regex used in constructor
+    //utility fn for regex used in constructor -- to check if the request is for an API key protected route
     public static boolean keyRequest(HttpServletRequest request) {
         String api_key = request.getHeader(HttpHeaderNames.API_KEY), path = request.getRequestURI(), method = request.getMethod();
-        if (api_key == null || api_key.isBlank())
+        if (api_key == null)
             return false;
         String root = ApiPaths.API_V1_APPLICATIONS_APPLICATION_ID.replace("{applicationId}", "[0-9a-fA-F-]{36}");
         return (method.equals("GET") && path

@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import static com.eventrelay.servicea.ingress.IncomingRequestContext.*;
@@ -55,11 +56,12 @@ public class EventIngestionService {
     // -------------------------------------------------------------------
 
     // create
+    @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
     public EventAccepted receive(UUID app_id, String api_key, String idempotency_key, IngestRequest request) {
 
         IncomingRequestContext.eventType(request.eventType());
 
-        authorization.authorize(app_id, api_key); // check1: just before entry
+        // check1: @PreAuthorize before entry
 
         if (idempotency_key == null || idempotency_key.isBlank())
             throw reject(HttpStatus.BAD_REQUEST, Reason.IDEMPOTENCY_KEY_MISSING);
@@ -174,8 +176,8 @@ public class EventIngestionService {
 
     // get specific
     @Transactional(readOnly = true)
+    @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
     public EventDetails details(UUID app_id, UUID event_id, String api_key, boolean include_deliveries) {
-        authorization.authorize(app_id, api_key);
         // db3: get specific detail
         return store.details(app_id, event_id, include_deliveries).orElseThrow(() -> ResourceAccess.notFound("Event"));
     }

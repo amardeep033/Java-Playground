@@ -7,7 +7,6 @@ rename service name
 
 -----------------------------
 
-preauth
 status.retry queue
 listener threads blocked
 

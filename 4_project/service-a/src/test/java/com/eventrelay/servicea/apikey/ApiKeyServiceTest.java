@@ -89,17 +89,25 @@ class ApiKeyServiceTest {
     void authenticationOnlyAcceptsActiveKeyHashes() {
         String secret = "er_" + "a".repeat(43);
         when(keys.findByKeyHashAndRevokedAtIsNull(anyString())).thenReturn(Optional.of(key()));
-        assertEquals(appId, service.authenticate(secret));
+        assertEquals(appId, service.authenticatePrincipal(secret).applicationId());
         when(keys.findByKeyHashAndRevokedAtIsNull(anyString())).thenReturn(Optional.empty());
-        var error = assertThrows(ResponseStatusException.class, () -> service.authenticate(secret));
+        var error = assertThrows(ResponseStatusException.class, () -> service.authenticatePrincipal(secret));
         assertEquals(401, error.getStatusCode().value());
     }
 
     @Test
     void malformedKeyIsRejectedBeforeDatabaseLookup() {
-        var error = assertThrows(ResponseStatusException.class, () -> service.authenticate("invalid"));
+        var error = assertThrows(ResponseStatusException.class, () -> service.authenticatePrincipal("invalid"));
         assertEquals(401, error.getStatusCode().value());
         verifyNoInteractions(keys);
+    }
+
+    @Test
+    void recheckRejectsARevokedKey() {
+        var principal = new ApiKeyPrincipal(keyId, appId);
+        when(keys.existsByIdAndApplicationIdAndRevokedAtIsNull(keyId, appId)).thenReturn(false);
+        var error = assertThrows(ResponseStatusException.class, () -> service.requireActive(principal));
+        assertEquals(401, error.getStatusCode().value());
     }
 
     private ApiKey key() {

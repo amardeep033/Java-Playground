@@ -1,6 +1,18 @@
 
-there are two paths: 
-- api key : from backend
-- auth token : from UI
+// only authn of jwt in middleware 
+// authz of jwt 
+// and authn + authz of apikey together in backend service
 
-Currently, 
+// @PreAuthorize checks once before entry -- but we need to check again after locking
+// we lock to prevent race condition at create ingestion + create replay
+// since two checks are there -- therefore no preauth
+
+// api key -- create event, list events, list deliveries, get one event, get delivery, activity summary and replay
+
+
+// - add authentication of api key as part of middleware --- only for needed routes like (create event, list events, list deliveries, get one event, get delivery, activity summary and replay)
+// - add @preAuthorize as first check
+// - leave explicit authorization.authorize(...) as it is for second check 
+// -- but cleanup not required stuff like authentication of api key and first lock call
+
+// - Never fall back to JWT when an explicitly provided API key is invalid.

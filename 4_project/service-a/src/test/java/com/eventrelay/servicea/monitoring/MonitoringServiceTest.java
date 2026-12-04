@@ -4,6 +4,9 @@ import com.eventrelay.servicea.monitoring.dto.DeliverySummary;
 import com.eventrelay.servicea.monitoring.dto.ReplayReceipt;
 
 import com.eventrelay.servicea.apikey.ApiKeyService;
+import com.eventrelay.servicea.apikey.ApiKeyPrincipal;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import com.eventrelay.servicea.common.security.ApplicationAuthorization;
 import com.eventrelay.servicea.auth.access.ResourceAccess;
 import com.eventrelay.servicea.delivery.messaging.DeliveryCommand;
@@ -31,22 +34,22 @@ class MonitoringServiceTest {
     @Mock DeliveryProjectionStore deliveries; @Mock EndpointRepository endpoints; @Mock EventTypeRepository types; @Mock Outbox outbox;
     UUID app=UUID.randomUUID(),source=UUID.randomUUID(),event=UUID.randomUUID(),endpointId=UUID.randomUUID(),typeId=UUID.randomUUID();
     MonitoringService service;
-    @BeforeEach void setup(){ service=new MonitoringService(new ApplicationAuthorization(keys, access),access,store,deliveries,new EndpointDeliveryReader(endpoints),types,outbox); }
+    @BeforeEach void setup(){ principal(app); service=new MonitoringService(new ApplicationAuthorization(keys, access),access,store,deliveries,new EndpointDeliveryReader(endpoints),types,outbox); }
     @Test void replayRetryReturnsTheOriginalReceiptWithoutPublishingAgain(){
-        when(keys.authenticate("key")).thenReturn(app);
+
         var receipt=new ReplayReceipt(UUID.randomUUID(),event,source,Instant.now());
         when(store.replay(app,"request",source)).thenReturn(Optional.of(receipt));
         assertEquals(receipt,service.replay(app,source,"key","request"));
         verifyNoInteractions(deliveries,endpoints,types,outbox);
     }
     @Test void successfulOrPendingDeliveryCannotBeReplayed(){
-        when(keys.authenticate("key")).thenReturn(app);
+
         when(store.delivery(app,source)).thenReturn(Optional.of(delivery(false,"Only permanently failed deliveries can be replayed")));
         var error=assertThrows(ResponseStatusException.class,()->service.replay(app,source,"key","request"));
         assertEquals(409,error.getStatusCode().value()); verifyNoInteractions(outbox,deliveries);
     }
     @Test void replayUsesNewDeliveryIdentityAndCurrentEndpointSnapshot(){
-        when(keys.authenticate("key")).thenReturn(app);
+
         when(store.delivery(app,source)).thenReturn(Optional.of(delivery(true,null)));
         var endpoint=new Endpoint(app,"https://example.com/hook",null,Set.of());
         ReflectionTestUtils.setField(endpoint,"id",endpointId); endpoint.rotateSigningSecret("current-encrypted");endpoint.configure(true,25,3,12000,4);
@@ -64,21 +67,28 @@ class MonitoringServiceTest {
         verify(deliveries).delivery(receipt.id(),event,app,endpointId,endpoint.getUrl(),source);
         verify(store).replayRequest(eq(app),eq("request"),eq(receipt.id()),any());
     }
-    @Test void anotherAppsKeyCannotReadMonitoring(){
-        when(keys.authenticate("key")).thenReturn(UUID.randomUUID());
-        assertEquals(403,assertThrows(ResponseStatusException.class,()->service.summary(app,"key")).getStatusCode().value());
-        verifyNoInteractions(store);
-    }
     @Test void invalidPaginationIsRejectedBeforeDatabaseAccess(){
-        when(keys.authenticate("key")).thenReturn(app);
+
         assertEquals(400,assertThrows(ResponseStatusException.class,()->service.events(app,"key","","",-1,20)).getStatusCode().value());
         assertEquals(400,assertThrows(ResponseStatusException.class,()->service.events(app,"key","","",0,101)).getStatusCode().value());
         verifyNoInteractions(store);
     }
     @Test void replayRequiresAnIdempotencyKey(){
-        when(keys.authenticate("key")).thenReturn(app);
+
         assertEquals(400,assertThrows(ResponseStatusException.class,()->service.replay(app,source,"key",null)).getStatusCode().value());
         verifyNoInteractions(store,outbox);
+    }
+    @Test void replayRejectsKeyRevokedBeforeLockWasAcquired(){
+        doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED)).when(keys).requireActive(any());
+        assertEquals(401,assertThrows(ResponseStatusException.class,()->service.replay(app,source,"key","request")).getStatusCode().value());
+        var order=inOrder(access,keys);
+        order.verify(access).lockedApplication(app);
+        order.verify(keys).requireActive(any());
+        verifyNoInteractions(store,outbox);
+    }
+    @AfterEach void clearPrincipal() { SecurityContextHolder.clearContext(); }
+    private void principal(UUID appId) {
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(new ApiKeyPrincipal(UUID.randomUUID(), appId), null, List.of()));
     }
     private DeliverySummary delivery(boolean replay,String reason){
         return new DeliverySummary(source,event,endpointId,"order.created","https://example.com/hook","DEAD",2,503,"HTTP 503",Instant.now(),Instant.now(),null,null,replay,reason);

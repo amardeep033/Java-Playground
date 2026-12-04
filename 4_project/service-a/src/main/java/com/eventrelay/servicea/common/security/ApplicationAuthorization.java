@@ -1,6 +1,7 @@
 package com.eventrelay.servicea.common.security;
 
 import com.eventrelay.servicea.apikey.ApiKeyService;
+import com.eventrelay.servicea.apikey.ApiKeyPrincipal;
 import com.eventrelay.servicea.auth.JwtUser;
 import com.eventrelay.servicea.auth.access.ResourceAccess;
 import java.util.UUID;
@@ -20,8 +21,19 @@ public class ApplicationAuthorization {
 
     // Middleware authenticates the user - Dashboard user(JWT) + API-key caller
     // but the service authorizes access to a specific application
-    // Our middleware deliberately allows API-key requests through without validating the key. That's why authorize() must validate it.
-    // Also, an invalid explicitly supplied API key cannot silently fall back to JWT authentication.
+    // An invalid explicitly supplied API key cannot silently fall back to JWT authentication.
+
+    // @PreAuthorize calls this before the method starts.
+    public boolean allowed(UUID app_id) {
+        var key = ApiKeyPrincipal.current();
+        if (key != null)
+            return key.applicationId().equals(app_id);
+        if (JwtUser.current() != null) {
+            access.application(app_id);
+            return true;
+        }
+        return false;
+    }
 
     public void authorize(UUID app_id, String api_key) {
 
@@ -31,16 +43,20 @@ public class ApplicationAuthorization {
             return;
         }
 
-        // API key :  Is key valid and belongs to appId?
-        if (!keys.authenticate(api_key).equals(app_id)) {
+        // API key : re-check the authenticated key after locking
+        var key = ApiKeyPrincipal.current();
+        if (key == null)
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid API key");
+        if (!key.applicationId().equals(app_id)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "API key belongs to another application");
         }
+        keys.requireActive(key);
     }
 }
 
-// only authn of jwt in middleware -- no authz or authn of apikey
-// here authz of jwt + authn and authz of apikey together
-// @PreAuthorize checks once before entry -- but we need to check again after locking
+// authn of jwt and api key in middleware
+// here authz of jwt and api key + check api key is still active
+// @PreAuthorize checks once before entry -- then check again after locking explicitly
 // we lock to prevent race condition at create ingestion + create replay
-// since two checks are there -- therefore no preauth
+// both checks are needed for create ingestion + create replay
 // api key -- create event, list events, list deliveries, get one event, get delivery, activity summary and replay
