@@ -1,0 +1,35 @@
+Yes. [DeadLetterMonitor.java](/home/amardeep-k/Documents/PERSONAL/Java-Playground/4_project/service-a/src/main/java/com/eventrelay/servicea/common/messaging/DeadLetterMonitor.java) was added for your “Add DLQ monitoring” requirement. It checks both RabbitMQ DLQ depths every 60 seconds and writes a warning when messages are waiting. It does not replay or remove messages.
+The UI already has a replay feature for failed webhook deliveries, but it does not directly read or replay messages from RabbitMQ’s DLQs. It reads Service A’s delivery records and creates a new delivery for an eligible DEAD delivery. The original RabbitMQ DLQ message remains in the queue.
+That distinction matters for the new processing retries:
+Failure	UI replay available?
+Webhook delivery recorded as DEAD	Yes, if it meets the replay conditions.
+Delivery command reaches the DLQ because processing retries are exhausted	Not necessarily. The delivery might still appear as PENDING, so the UI replay action may not be available.
+Status message reaches the status DLQ	No direct UI replay of that RabbitMQ message.
+
+
+Do we need the Java monitor? We need some way to notice messages in the DLQs, but it doesn’t have to be this class. RabbitMQ management or an external monitoring system can monitor queue depth instead. The class is a simple option for this project, provided someone actually watches or alerts on its logs.
+One limitation: the delivery DLQ also receives expected, permanently failed webhook messages. Its warning can therefore remain active even after a user replays the delivery in the UI, because UI replay doesn’t remove the original DLQ message.
+
+-------------------------
+
+Remove DeadLetterMonitor.java. It is unnecessary for your SDE-2 project.
+
+RabbitMQ Management UI already provides DLQ monitoring. In production, Prometheus and Grafana would typically handle monitoring and alerting externally.
+
+However, understand the distinction:
+Feature	UI replay	RabbitMQ DLQ recovery
+Level	Business	Infrastructure
+Purpose	Retry a failed webhook delivery	Recover a failed message
+Creates new delivery	Yes	No
+Removes original DLQ message	No	Requires explicit recovery
+Handles status messages	No	Yes
+
+What I would keep
+- Existing webhook replay feature in your UI.
+- All seven RabbitMQ queues.
+- RabbitMQ Management UI for DLQ monitoring.
+- Manual DLQ recovery instructions in README.
+What I would remove
+- DeadLetterMonitor.java
+- Its associated configuration and tests.
+Your application should focus on webhook delivery, not duplicate RabbitMQ's monitoring capabilities.

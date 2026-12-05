@@ -106,6 +106,7 @@ public class DeliveryService {
         }
 
         // put in retry -- which has ttl and main as dlx -- so auto moved to main
+        // Path B :: retryable error like 500 - outbox - retry queue - main
         if (status.equals(DomainValues.RETRY_SCHEDULED)) {
             var retry = snapshot.forAttempt(attempt + 1);
             outbox.enqueue(

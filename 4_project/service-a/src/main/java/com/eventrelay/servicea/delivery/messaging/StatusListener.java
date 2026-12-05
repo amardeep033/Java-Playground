@@ -5,6 +5,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import java.io.IOException;
+import com.eventrelay.servicea.common.messaging.ProcessingRetryPublisher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
@@ -13,10 +15,16 @@ import org.springframework.stereotype.Component;
 public class StatusListener {
     private final ObjectMapper mapper;
     private final StatusUpdateService service;
+    private final ProcessingRetryPublisher retry;
+    private final int maxRetries;
 
-    public StatusListener(ObjectMapper mapper, StatusUpdateService service) {
+    public StatusListener(ObjectMapper mapper, StatusUpdateService service, ProcessingRetryPublisher retry,
+            @Value("${app.processing-retry.status-max:10}") int maxRetries) {
+        if (maxRetries < 0) throw new IllegalArgumentException("Status retry limit cannot be negative");
         this.mapper = mapper;
         this.service = service;
+        this.retry = retry;
+        this.maxRetries = maxRetries;
     }
 
     // listens from service B to service A msgs
@@ -49,15 +57,13 @@ public class StatusListener {
             // reject and dont retry -- pass to dlq
             channel.basicReject(tag, false);
         } catch (RuntimeException ex) {
-            // temporary service a issue like db connection -- so dont retry instantly -- nack after some time -- so rabbitmq dont send back instantly
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
+            // temporary service a issue like db connection -- send to retry queue before acknowledging
+            var result = retry.publish(message, RabbitMqConfig.RETRY_EXCHANGE, RabbitMqConfig.STATUS_RETRY_KEY, maxRetries);
+            switch (result) {
+                case PUBLISHED -> channel.basicAck(tag, false);
+                case FAILED -> channel.basicNack(tag, false, true); // keep original for redelivery
+                case EXHAUSTED, INVALID -> channel.basicReject(tag, false); // status dlq
             }
-            // requeue true means -- no dlq -- first retry (infinite times -- fix it using status.retry queue???) 
-            channel.basicNack(tag, false, true);
-            // channel.basicReject(tag, true); //same effect
         }
     }
 }

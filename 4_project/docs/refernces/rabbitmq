@@ -1,0 +1,74 @@
+// each queue has "E1 -> r1,r2"
+// each msg has "exchange name" and "routing key"
+// for each q {if match -> place}
+
+// main to dlq through dlx
+// put in retry explicitly --- which will get dead to main after TTL
+// in dlq --- no dlx configured --- so it will stay in dlq until manually removed + nobody listens to it
+
+event-relay.delivery.main: //A to B request
+  [("event-relay.delivery -> delivery.requested")]
+  --- dl: event-relay.dead -> delivery.dead -> event-relay.delivery.dlq
+
+event-relay.delivery.retry: //retry in B
+  [("event-relay.retry -> delivery.retry")]
+  --- after TTL: event-relay.delivery -> delivery.requested -> event-relay.delivery.main
+
+event-relay.delivery.dlq: //dlq in B
+  [("event-relay.dead -> delivery.dead")]
+  --- dl: none configured
+
+event-relay.status.main: //B to A status
+  [("event-relay.status -> delivery.completed")]
+  --- dl: event-relay.dead -> status.dead -> event-relay.status.dlq
+
+event-relay.status.dlq: //B to A status dlq
+  [("event-relay.dead -> status.dead")]
+  --- dl: none configured
+
+// Path A :: main - processed - acknowledged 
+// Path B :: 500 error - retry queue - main 
+// Path C :: db error - sleep - main 
+// Path D :: permanent error - dlq 
+
+
+// Path A :: status.main - status applied - acknowledged
+// Path C :: processing error like db error - sleep - requeue - status.main
+// Path D :: invalid or permanently rejected status message - status.dlq
+// A runtime processing error currently uses sleep and requeue instead.
+
+// Both listeners currently use sleep + requeue for runtime errors:
+// - The consumer thread is blocked during the one-second sleep, so it can’t process another message.
+// - Redelivery can continue indefinitely if the error persists; the code has no retry limit for this path.
+// The existing delivery retry queue handles retryable webhook responses, but it doesn’t handle these runtime-error requeues.
+
+--------------------------------
+
+event-relay.status.retry: //temporary status processing failure in A
+  [("event-relay.retry -> status.retry")]
+  --- after TTL: event-relay.status -> delivery.completed -> event-relay.status.main
+
+event-relay.delivery.processing.retry: //runtime failures in B
+  [("event-relay.retry -> delivery.processing.retry")]
+  --- after TTL: event-relay.delivery -> delivery.requested -> event-relay.delivery.main
+
+--------------------------------
+
+Queue	Retry mechanism	Delay
+delivery.main	—	—
+delivery.retry	Outbox	Existing fixed delay
+delivery.processing.retry	Direct publish	Fixed delay
+delivery.dlq	—	—
+status.main	—	—
+status.retry	Direct publish	Fixed delay
+status.dlq	—	—
+
+Required changes
+- Replace Thread.sleep() in DeliveryListener with direct publishing to delivery.processing.retry.
+- Reuse the status retry publishing logic through a common component.
+- Introduce an x-processing-retry-count header.
+- Configure processing retry delays and limits independently of webhook retries.
+- ACK only after successful publish confirmation and routing.
+- NACK with requeue if publishing fails.
+- Reject to DLQ when processing retries are exhausted.
+- Add DLQ monitoring and document manual recovery.
