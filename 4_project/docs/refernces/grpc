@@ -1,0 +1,40 @@
+grpc-netty-shaded	Provides the HTTP/2 network transport for gRPC client and server communication.
+grpc-protobuf	Serializes and deserializes Protobuf messages for gRPC.
+grpc-stub	Provides support for gRPC client stubs and server-side RPC handlers.
+javax.annotation-api	Provides annotations such as @Generated required by generated gRPC Java code.
+
+protobuf-maven-plugin	Automates Java code generation from .proto files during Maven build.
+protoc	Compiles .proto files into Java message classes.
+protoc-gen-grpc-java	Generates gRPC client stubs and server service classes from .proto files.
+
+-------------
+
+In REST, the API is called using an HTTP URL path
+In gRPC, the API is called using a generated client stub instead of manually specifying a URL path.
+
+API contract --- Controller mappings --- .proto file
+API identifier --- URL path --- Service name + RPC method
+Client --- RestClient / WebClient --- Generated gRPC stub
+Constants --- ApiPaths.java --- Generated automatically
+
+two different listening ports for REST and gRPC
+
+grpcurl -plaintext \
+  -import-path service-a/src/main/proto \
+  -proto completions.proto \
+  -H "authorization: Bearer $(cat service-a/.local/internal.key)" \
+  -d '{
+    "after": "1970-01-01T00:00:00Z",
+    "afterId": "00000000-0000-0000-0000-000000000000",
+    "size": 20
+  }' \
+  127.0.0.1:9092 \
+  eventrelay.completions.v1.CompletionFeed/ListCompletions
+
+-------------
+
+Delivery Completion Client
+Completion Controller
+Completion GRPC Server
+
+

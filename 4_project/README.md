@@ -43,3 +43,13 @@ Service B shares circuit state by endpoint ID. By default, five consecutive endp
 Configure `WEBHOOK_CIRCUIT_FAILURE_THRESHOLD` (default 5), `WEBHOOK_CIRCUIT_OPEN_MS` (30000), `WEBHOOK_CIRCUIT_PROBE_LEASE_MS` (120000), and `WEBHOOK_CIRCUIT_STATE_TTL_MS` (3600000). The probe lease must be at least 70000 ms; state TTL must be at least the open period plus probe lease. A crashed or interrupted probe remains reserved until its lease expires. Redis unavailability before a send uses the existing bounded processing-error retry path. A Redis failure while recording an already completed send is logged; the delivery is not resent solely because that update failed.
 
 Breaker results and the database transaction are not atomic: a transaction rollback after a webhook may cause a repeat attempt and repeated breaker observations. Redis state loss resets the breaker. A process pause or request lasting longer than the probe lease may allow overlapping probes. The breaker is shared across instances but is best effort under these failures.
+
+## gRPC status reconciliation
+
+Service A fetches final delivery pages from Service B using `eventrelay.completions.v1.CompletionFeed/ListCompletions`, with the existing internal bearer token in gRPC metadata. Cursor ordering, the transactional checkpoint and complete attempt histories are unchanged. RabbitMQ delivery and status messages still use the existing queues.
+
+The local listener defaults to `127.0.0.1:9092`. Configure Service B with `GRPC_BIND_HOST` and `GRPC_PORT`; configure Service A with `SERVICE_B_GRPC_HOST`, `SERVICE_B_GRPC_PORT` and `SERVICE_B_GRPC_DEADLINE_MS` (default 10000). Both services must use the same `SERVICE_INTERNAL_TOKEN` or shared token file.
+
+For connections across hosts, Service B requires `GRPC_TLS_CERTIFICATE` and `GRPC_TLS_PRIVATE_KEY`, and Service A requires `SERVICE_B_GRPC_TLS_ENABLED=true`; optionally set `SERVICE_B_GRPC_TRUST_CERTIFICATE` to a CA certificate. The server certificate must match the hostname used by Service A. Plaintext is accepted only for loopback. Restrict network access to the internal listener.
+
+Each independent service keeps a copy of `src/main/proto/completions.proto`; keep the two contracts identical when evolving the feed. Maven generates the Java and gRPC code during the build. Deploy compatible contracts to both services together: the previous REST completion route is removed.

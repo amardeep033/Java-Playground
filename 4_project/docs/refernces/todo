@@ -13,14 +13,12 @@ listener threads blocked
 
 -----------------------------
 
-Redis and traffic limits
-Endpoint circuit breaker
 Observability
 
-grpc
-rust
-
 Deployment
+Docs
 
 -----------------------------
 
+read cb and rate limiter implementations 
+read grpc implementations

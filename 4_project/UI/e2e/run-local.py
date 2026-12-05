@@ -1,4 +1,4 @@
-"""Isolated full-stack verification. Requires Node 22+, Java 21, Maven, Docker, psql."""
+"""Isolated full-stack verification. Requires Node 22+, Java 21, Maven, Docker, psql, grpcurl and Redis."""
 from concurrent.futures import ThreadPoolExecutor
 import http.cookiejar
 import json
@@ -10,6 +10,7 @@ if BROWSER_ONLY: sys.argv.remove("--browser-only")
 import os
 from pathlib import Path
 import socket
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -63,7 +64,7 @@ receiver = ThreadingHTTPServer(('127.0.0.1', 0), Receiver)
 receiver.daemon_threads = True
 threading.Thread(target=receiver.serve_forever, daemon=True).start()
 receiver_url = f'http://127.0.0.1:{receiver.server_port}'
-port_a, port_b, broker_port, ui_port = free_port(), free_port(), free_port(), free_port()
+port_a, port_b, grpc_port, broker_port, ui_port = free_port(), free_port(), free_port(), free_port(), free_port()
 base = f'http://127.0.0.1:{port_a}/api/v1'
 
 def sql(query, database=DATABASE):
@@ -104,7 +105,7 @@ def start(folder, artifact, port):
     logfiles.append(log)
     process = subprocess.Popen(['java', '-jar', str(ROOT / folder / 'target' / (artifact + '-0.0.1-SNAPSHOT.jar')),
             f'--server.port={port}', f'--spring.rabbitmq.port={broker_port}', '--app.retry-delay-ms=300', '--app.outbox.poll-delay-ms=100',
-            f'--spring.datasource.url=jdbc:postgresql://localhost:5432/{DATABASE}', f'--app.signing.key-file={ARTIFACTS}/signing.key', f'--app.auth.key-file={ARTIFACTS}/auth.key',f'--app.internal.key-file={ARTIFACTS}/internal.key',f'--app.reconciliation.service-b-url=http://127.0.0.1:{port_b}','--app.reconciliation.poll-delay-ms=1000','--app.reconciliation.initial-delay-ms=1000', '--app.webhook.allow-loopback=true'],
+            f'--spring.datasource.url=jdbc:postgresql://localhost:5432/{DATABASE}', f'--app.signing.key-file={ARTIFACTS}/signing.key', f'--app.auth.key-file={ARTIFACTS}/auth.key',f'--app.internal.key-file={ARTIFACTS}/internal.key',f'--app.reconciliation.grpc.port={grpc_port}',f'--app.grpc.port={grpc_port}','--app.reconciliation.poll-delay-ms=1000','--app.reconciliation.initial-delay-ms=1000', '--app.webhook.allow-loopback=true'],
             cwd=ROOT/folder, stdout=log, stderr=subprocess.STDOUT)
     processes.append(process)
     for _ in range(180):
@@ -191,6 +192,8 @@ def verify_backend():
 try:
     if int(subprocess.check_output(['node', '-p', 'process.versions.node.split(".")[0]'], text=True).strip()) < 22:
         raise RuntimeError('Use Node 22.12+ for this test runner.')
+    if not BROWSER_ONLY and not shutil.which('grpcurl'):
+        raise RuntimeError('Install grpcurl to run the full reconciliation checks.')
     sql('CREATE DATABASE '+DATABASE, 'postgres'); database_created = True
     subprocess.run(['docker', 'run', '-d', '--name', BROKER, '-p', f'127.0.0.1:{broker_port}:5672', '-e', 'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2 +A 4', '-e', 'RABBITMQ_CTL_ERL_ARGS=+S 1:1 +A 2', 'rabbitmq:4-management'], check=True, stdout=subprocess.DEVNULL)
     for _ in range(120):
@@ -221,7 +224,7 @@ try:
         ingress_checks.verify_ingress(base,sql,receiver_url)
         reconciliation_spec=importlib.util.spec_from_file_location('reconciliation_checks',ROOT/'UI/e2e/reconciliation-checks.py')
         reconciliation=importlib.util.module_from_spec(reconciliation_spec);reconciliation_spec.loader.exec_module(reconciliation)
-        reconciliation.verify_reconciliation(api,sql,wait_for,receiver_url,port_b,ARTIFACTS/'internal.key',calls)
+        reconciliation.verify_reconciliation(api,sql,wait_for,receiver_url,grpc_port,ARTIFACTS/'internal.key',calls)
     env = dict(os.environ, API_PROXY_TARGET=f'http://127.0.0.1:{port_a}', E2E_API_URL=base,
                E2E_RECEIVER_URL=receiver_url, E2E_UI_PORT=str(ui_port), E2E_RUN_ID=RUN)
     result = subprocess.run(['npm', 'run', 'test:e2e', '--', *sys.argv[1:]], cwd=ROOT/'UI', env=env)

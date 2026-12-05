@@ -24,7 +24,6 @@ public final class ApiPaths {
     public static final String DELIVERIES_DELIVERY_ID = "/deliveries/{deliveryId}";
     public static final String DELIVERIES_DELIVERY_ID_REPLAY = "/deliveries/{deliveryId}/replay";
     public static final String EVENTS = "/events";
-    public static final String INTERNAL_V1_DELIVERY_COMPLETIONS = "/internal/v1/delivery-completions";
     public static final String LOGIN = "/login";
     public static final String LOGIN_ATTEMPTS = "/login-attempts";
     public static final String LOGOUT = "/logout";

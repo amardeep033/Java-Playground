@@ -49,7 +49,7 @@
 | 42 | common | `common/security/ApplicationAuthorization.java` | 🟢 |
 
 
-| 43 | delivery | `delivery/client/DeliveryCompletionClient.java` | 🟢 |
+| 43 | delivery | `delivery/client/DeliveryCompletionClient.java` | 🟡 |
 | 44 | delivery | `delivery/messaging/DeliveryCommand.java` | 🟢 |
 | 45 | delivery | `delivery/messaging/DeliveryStatusMessage.java` | 🟢 |
 | 46 | delivery | `delivery/messaging/StatusListener.java` | 🟡 |
@@ -136,9 +136,10 @@
 
 | 112 | other | `ServiceAApplication.java` | 🟢 |
 | 113 | other | `src/main/resources/application.properties` | 🟢 |
-| 114 | other | `src/main/resources/db/schema.sql` | 🟢 |
-| 115 | other | `src/main/resources/redis/token_bucket.lua` | 🔴 |
-| 116 | other | `pom.xml` | 🟢 |
+| 114 | other | `src/main/proto/completions.proto` | 🔴 |
+| 115 | other | `src/main/resources/db/schema.sql` | 🟢 |
+| 116 | other | `src/main/resources/redis/token_bucket.lua` | 🔴 |
+| 117 | other | `pom.xml` | 🟢 |
 
 
-| 117 | tests | `test` | 🔴 |
+| 118 | tests | `test` | 🔴 |

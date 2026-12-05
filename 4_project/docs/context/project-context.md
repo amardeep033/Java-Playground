@@ -43,7 +43,7 @@ Customer/UI -> A -> A database + outbox -> RabbitMQ -> B -> customer webhook end
                                                       v
 A read projections <- RabbitMQ completion <- B database + outbox
 
-A -- periodic private REST completion feed --> B  (repair/reconciliation)
+A -- periodic private gRPC completion feed --> B  (repair/reconciliation)
 ```
 
 The split isolates slow customer HTTP endpoints from event ingestion and permits independent scaling. RabbitMQ buffers work; outboxes close the gap between database commits and publishing. This is delivery with retries and deduplication, not an end-to-end exactly-once guarantee.
@@ -67,7 +67,7 @@ Manual replay is separate from automatic retry. It uses a new delivery ID and re
 
 B's database is the authoritative delivery state; A's delivery and attempt tables are read projections for the dashboard.
 
-A periodically calls B's private REST completion feed and reads only final records after a persisted `(finalized_at, delivery_id)` cursor. It imports complete attempts and final status, then commits the projection updates and cursor advancement together. Failure rolls back the page. Deduplication handles results already received through RabbitMQ; terminal outcomes cannot be overwritten by conflicting later messages.
+A periodically calls B's private gRPC completion feed and reads only final records after a persisted `(finalized_at, delivery_id)` cursor. It imports complete attempts and final status, then commits the projection updates and cursor advancement together. Failure rolls back the page. Deduplication handles results already received through RabbitMQ; terminal outcomes cannot be overwritten by conflicting later messages.
 
 A short database advisory transaction lock orders B's finalization timestamps to prevent a later-committing record from appearing behind an advanced cursor. This lock does not cover the outbound HTTP request.
 
@@ -134,7 +134,7 @@ I want to demonstrate both Java and Rust by keeping A in Java and potentially re
 - Two languages cost development time, two toolchains and more operational knowledge. Rust is not required for a delivery worker, nor is it automatically faster for this workload.
 - Performance claims must come from comparable workloads and resource limits, measuring throughput, memory, CPU and latency. Java concurrency alternatives should be considered before claiming a language limitation.
 
-A separate possible change is replacing only A-to-B REST reconciliation with gRPC: explicit Protobuf contracts, generated clients, deadlines and service authentication, preserving cursor pagination and full attempt history. Keep RabbitMQ for asynchronous dispatch/completions and HTTP for customer webhooks/UI APIs. The current periodic feed has no demonstrated performance problem; gRPC would be a contract/learning choice first.
+A-to-B reconciliation uses gRPC with versioned Protobuf contracts, generated clients, deadlines and service authentication, preserving cursor pagination and full attempt history. RabbitMQ remains responsible for asynchronous dispatch/completions and HTTP for customer webhooks/UI APIs.
 
 Neither Rust nor gRPC is implemented yet. Treat them as separate changes so correctness and any performance differences can be evaluated independently. AI/RAG, ClickHouse, CDC/Kafka and other original Phase 3 ideas are outside the immediate scope.
 

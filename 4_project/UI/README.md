@@ -29,7 +29,7 @@ npm run build
 npm test
 ```
 
-Full-stack checks use disposable PostgreSQL and RabbitMQ; build both service jars first:
+Full-stack checks use disposable PostgreSQL and RabbitMQ and require Redis and `grpcurl` on PATH; build both service jars first:
 
 ```bash
 python3 UI/e2e/run-local.py
@@ -37,7 +37,7 @@ python3 UI/e2e/run-local.py
 
 API curls and table examples: [Service A APIs](../service-a/api.md), [Service A tables](../service-a/tables.md).
 
-Delivery monitoring reads Service A projections: pending includes Service B’s internal retries. Final SUCCEEDED/DEAD completions include all attempts; A repairs missed completions every 60 seconds through an authenticated REST cursor feed. No direct UI access to Service B.
+Delivery monitoring reads Service A projections: pending includes Service B’s internal retries. Final SUCCEEDED/DEAD completions include all attempts; A repairs missed completions every 60 seconds through an authenticated gRPC cursor feed. No direct UI access to Service B.
 
 Users & access: paginated users include applicationIds and the complete company app catalogue. Create/edit use a searchable multi-select dropdown; no separate user-app list request or app-mapping pagination.
 

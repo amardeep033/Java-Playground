@@ -3,7 +3,7 @@ package com.eventrelay.serviceb;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
-// HTTP REST --- delivery/completionController --- Service A calls GET /internal/v1/delivery-completions to retrieve completion records
+// gRPC --- delivery/CompletionController --- Service A requests completion records using the v1 Protobuf contract
 // RabbitMQ --- delivery/messaging/DeliveryListener --- A delivery message arrives on the main queue(from service a + self retry)
 // single thread scheduler pool(delivery/outbox/Outbox/publishPending) --- outbox poller to put status in rabbitmq
 

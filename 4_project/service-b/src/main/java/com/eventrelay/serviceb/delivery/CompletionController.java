@@ -1,19 +1,24 @@
 package com.eventrelay.serviceb.delivery;
 
-import com.eventrelay.serviceb.common.ApiPaths;
-import com.eventrelay.serviceb.delivery.dto.DeliveryCompletionPage;
-import jakarta.servlet.http.HttpServletRequest;
+import com.eventrelay.completions.v1.Attempt;
+import com.eventrelay.completions.v1.Completion;
+import com.eventrelay.completions.v1.CompletionFeedGrpc;
+import com.eventrelay.completions.v1.CompletionPage;
+import com.eventrelay.completions.v1.CompletionRequest;
+import com.eventrelay.serviceb.delivery.messaging.DeliveryStatusMessage;
+import io.grpc.Context;
+import io.grpc.Status;
+import io.grpc.stub.StreamObserver;
 import java.time.Instant;
-import java.util.*;
-import org.springframework.http.*;
-import org.springframework.web.bind.annotation.*;
+import java.util.UUID;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
-@RestController
-@RequestMapping(ApiPaths.INTERNAL_V1_DELIVERY_COMPLETIONS) //v1 in path -- identify the API contract
-public class CompletionController {
-    // request dto: none (query/path parameters only)
-    // response dto: DeliveryCompletionPage
-
+// v1 in the Protobuf package identifies the API contract.
+@Component
+public class CompletionController extends CompletionFeedGrpc.CompletionFeedImplBase {
+    // Request and response DTOs are generated from completions.proto.
+    static final Context.Key<String> AUTHORIZATION = Context.key("internal-authorization");
     private final CompletionService service;
 
     public CompletionController(CompletionService service) {
@@ -21,20 +26,46 @@ public class CompletionController {
     }
 
     // ------------------------------------------------
+    // The gRPC authorization metadata carries the internal service token.
+    @Override
+    public void listCompletions(CompletionRequest request, StreamObserver<CompletionPage> observer) {
+        try {
+            var page = service.list(AUTHORIZATION.get(), Instant.parse(request.getAfter()),
+                    UUID.fromString(request.getAfterId()), request.getSize());
+            var response = CompletionPage.newBuilder();
+            page.items().forEach(item -> response.addItems(toProto(item)));
+            observer.onNext(response.build());
+            observer.onCompleted();
+        } catch (ResponseStatusException ex) {
+            Status status = ex.getStatusCode().value() == 401 ? Status.UNAUTHENTICATED : Status.INVALID_ARGUMENT;
+            observer.onError(status.withDescription(ex.getReason()).asRuntimeException());
+        } catch (IllegalArgumentException | java.time.DateTimeException ex) {
+            observer.onError(Status.INVALID_ARGUMENT.withDescription("Invalid completion cursor").asRuntimeException());
+        } catch (RuntimeException ex) {
+            observer.onError(Status.INTERNAL.withDescription("Completion feed unavailable").asRuntimeException());
+        }
+    }
 
-    // get request therefore no @RequestBody
-    @GetMapping
-    public ResponseEntity<DeliveryCompletionPage> list(
-            // alternative is to fetch via @RequestHeader(HttpHeaders.AUTHORIZATION) -- to fetch internal service token
-            HttpServletRequest request,
-            @RequestParam(defaultValue = "1970-01-01T00:00:00Z") Instant after,
-            @RequestParam(defaultValue = "00000000-0000-0000-0000-000000000000") UUID afterId,
-            @RequestParam(defaultValue = "20") int size) {
-
-        return ResponseEntity.ok()
-                // in header: Cache-Control: no-store -- This tells clients and intermediate caches not to store the response
-                .cacheControl(CacheControl.noStore())
-                .body(service.list(request.getHeader(HttpHeaders.AUTHORIZATION), after, afterId, size));
-
+    private Completion toProto(DeliveryStatusMessage message) {
+        var builder = Completion.newBuilder().setSchemaVersion(message.schemaVersion())
+                .setMessageId(message.messageId().toString()).setDeliveryId(message.deliveryId().toString())
+                .setEventId(message.eventId().toString()).setApplicationId(message.applicationId().toString())
+                .setEndpointId(message.endpointId().toString()).setStatus(message.status())
+                .setAttemptCount(message.attemptCount()).setSequence(message.sequence())
+                .setUpdatedAt(message.updatedAt().toString());
+        if (message.httpStatus() != null) builder.setHttpStatus(message.httpStatus());
+        if (message.error() != null) builder.setError(message.error());
+        if (message.nextAttemptAt() != null) builder.setNextAttemptAt(message.nextAttemptAt().toString());
+        for (var attempt : message.attempts()) {
+            var entry = Attempt.newBuilder().setAttemptNumber(attempt.attemptNumber())
+                    .setStartedAt(attempt.startedAt().toString()).setCompletedAt(attempt.completedAt().toString())
+                    .setResponseTruncated(attempt.responseTruncated());
+            if (attempt.httpStatus() != null) entry.setHttpStatus(attempt.httpStatus());
+            if (attempt.error() != null) entry.setError(attempt.error());
+            if (attempt.responseBody() != null) entry.setResponseBody(attempt.responseBody());
+            if (attempt.contentType() != null) entry.setContentType(attempt.contentType());
+            builder.addAttempts(entry);
+        }
+        return builder.build();
     }
 }

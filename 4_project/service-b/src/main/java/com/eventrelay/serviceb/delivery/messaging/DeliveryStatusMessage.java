@@ -4,7 +4,7 @@ import com.eventrelay.serviceb.common.DomainValues;
 import java.time.Instant;
 import java.util.*;
 
-// referred by both -- delivery service(rabbitmq) and completion service(http)
+// referred by both -- delivery service(rabbitmq) and completion service(gRPC)
 public record DeliveryStatusMessage(
         int schemaVersion,
         UUID messageId,
