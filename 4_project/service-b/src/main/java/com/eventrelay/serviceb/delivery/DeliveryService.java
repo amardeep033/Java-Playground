@@ -8,6 +8,11 @@ import com.eventrelay.serviceb.delivery.messaging.*;
 import com.eventrelay.serviceb.delivery.outbox.Outbox;
 import com.eventrelay.serviceb.delivery.persistence.DeliveryStore;
 import com.eventrelay.serviceb.endpoint.EndpointGates;
+import com.eventrelay.serviceb.endpoint.EndpointRateLimiter;
+import com.eventrelay.serviceb.endpoint.EndpointCircuitBreaker;
+import com.eventrelay.serviceb.endpoint.CircuitOpenDeferredException;
+import com.eventrelay.serviceb.endpoint.ConcurrencyLimitDeferredException;
+import com.eventrelay.serviceb.endpoint.RateLimitDeferredException;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -18,6 +23,8 @@ public class DeliveryService {
     private final DeliveryStore store;
     private final WebhookSender sender;
     private final EndpointGates gates;
+    private final EndpointRateLimiter rateLimiter;
+    private final EndpointCircuitBreaker circuitBreaker;
     private final Outbox outbox;
     private final long retryDelay;
 
@@ -25,11 +32,15 @@ public class DeliveryService {
             DeliveryStore store,
             WebhookSender sender,
             EndpointGates gates,
+            EndpointRateLimiter rateLimiter,
+            EndpointCircuitBreaker circuitBreaker,
             Outbox outbox,
             @Value("${app.retry-delay-ms:30000}") long retryDelay) {
         this.store = store;
         this.sender = sender;
         this.gates = gates;
+        this.rateLimiter = rateLimiter;
+        this.circuitBreaker = circuitBreaker;
         this.outbox = outbox;
         this.retryDelay = retryDelay;
     }
@@ -71,15 +82,33 @@ public class DeliveryService {
             throw new IllegalArgumentException("Out-of-order attempt");
 
         WebhookResult result;
-        // gate is for rate limit and concurrency limit -- acquire() makes the worker wait until a permit is available
-        // the listener thread waits 
-        try (var permit = gates.acquire(
+        // gate enforces the per-endpoint concurrency limit across Service B instances
+        // if no permit is available, defer instead of blocking the listener thread
+        try (var permit = gates.tryAcquire(
                 snapshot.endpointId(),
-                snapshot.rateLimitPerSecond(),
                 snapshot.concurrencyLimit())) {
-            
-            // actual delivery
-            result = sender.send(snapshot, attempt);
+            if (permit == null)
+                throw new ConcurrencyLimitDeferredException();
+            // An open circuit defers this same attempt without spending a rate token.
+            try (var circuitPermit = circuitBreaker.tryAcquire(snapshot.endpointId())) {
+                if (circuitPermit == null)
+                    throw new CircuitOpenDeferredException();
+                // Redis rate limit is shared across instances; a denied permit defers this same attempt.
+                if (!rateLimiter.tryAcquire(snapshot.endpointId(), snapshot.rateLimitPerSecond()))
+                    throw new RateLimitDeferredException();
+
+                // actual delivery
+                try {
+                    result = sender.send(snapshot, attempt);
+                    if (result.cancellationPending())
+                        permit.retainUntilExpiry();
+                    circuitPermit.record(result);
+                } catch (InterruptedException ex) {
+                    permit.retainUntilExpiry();
+                    circuitPermit.retainUntilExpiry();
+                    throw ex;
+                }
+            }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Delivery interrupted", ex);

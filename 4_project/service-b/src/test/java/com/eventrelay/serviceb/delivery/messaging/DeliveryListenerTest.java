@@ -3,6 +3,9 @@ package com.eventrelay.serviceb.delivery.messaging;
 import com.eventrelay.serviceb.common.messaging.ProcessingRetryPublisher;
 import com.eventrelay.serviceb.common.config.RabbitMqConfig;
 import com.eventrelay.serviceb.delivery.DeliveryService;
+import com.eventrelay.serviceb.endpoint.RateLimitDeferredException;
+import com.eventrelay.serviceb.endpoint.ConcurrencyLimitDeferredException;
+import com.eventrelay.serviceb.endpoint.CircuitOpenDeferredException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import java.time.Instant;
@@ -52,6 +55,63 @@ class DeliveryListenerTest {
         var order = inOrder(rabbit, channel);
         order.verify(rabbit).send(eq(RabbitMqConfig.RETRY_EXCHANGE), eq(RabbitMqConfig.PROCESSING_RETRY_KEY), any(Message.class), any(CorrelationData.class));
         order.verify(channel).basicAck(5, false);
+    }
+
+    @Test void rateLimitedDeliveryIsDeferredWithoutIncreasingRetryCount() throws Exception {
+        message.getMessageProperties().setHeader(ProcessingRetryPublisher.RETRY_COUNT, 1);
+        doThrow(new RateLimitDeferredException()).when(service).process(command);
+        doAnswer(invocation -> {
+            Message copy = invocation.getArgument(2);
+            assertArrayEquals(message.getBody(), copy.getBody());
+            assertEquals(command.messageId().toString(), copy.getMessageProperties().getMessageId());
+            assertEquals(Integer.valueOf(1), (Object) copy.getMessageProperties().getHeader(ProcessingRetryPublisher.RETRY_COUNT));
+            CorrelationData confirmation = invocation.getArgument(3);
+            confirmation.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(rabbit).send(eq(RabbitMqConfig.RETRY_EXCHANGE), eq(RabbitMqConfig.PROCESSING_RETRY_KEY), any(Message.class), any(CorrelationData.class));
+        listener.receive(message, channel);
+        verify(channel).basicAck(5, false);
+        verify(channel, never()).basicReject(anyLong(), anyBoolean());
+    }
+
+    @Test void failedRateLimitDeferralRequeuesOriginal() throws Exception {
+        doThrow(new RateLimitDeferredException()).when(service).process(command);
+        doThrow(new IllegalStateException()).when(rabbit).send(anyString(), anyString(), any(Message.class), any(CorrelationData.class));
+        listener.receive(message, channel);
+        verify(channel).basicNack(5, false, true);
+        verify(channel, never()).basicAck(anyLong(), anyBoolean());
+    }
+
+    @Test void concurrencyLimitedDeliveryIsDeferredWithoutIncreasingRetryCount() throws Exception {
+        message.getMessageProperties().setHeader(ProcessingRetryPublisher.RETRY_COUNT, 1);
+        doThrow(new ConcurrencyLimitDeferredException()).when(service).process(command);
+        doAnswer(invocation -> {
+            Message copy = invocation.getArgument(2);
+            assertArrayEquals(message.getBody(), copy.getBody());
+            assertEquals(command.messageId().toString(), copy.getMessageProperties().getMessageId());
+            assertEquals(Integer.valueOf(1), (Object) copy.getMessageProperties().getHeader(ProcessingRetryPublisher.RETRY_COUNT));
+            CorrelationData confirmation = invocation.getArgument(3);
+            confirmation.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(rabbit).send(eq(RabbitMqConfig.RETRY_EXCHANGE), eq(RabbitMqConfig.PROCESSING_RETRY_KEY), any(Message.class), any(CorrelationData.class));
+        listener.receive(message, channel);
+        verify(channel).basicAck(5, false);
+        verify(channel, never()).basicReject(anyLong(), anyBoolean());
+    }
+
+    @Test void openCircuitDefersWithoutIncreasingRetryCount() throws Exception {
+        message.getMessageProperties().setHeader(ProcessingRetryPublisher.RETRY_COUNT, 1);
+        doThrow(new CircuitOpenDeferredException()).when(service).process(command);
+        doAnswer(invocation -> {
+            Message copy = invocation.getArgument(2);
+            assertArrayEquals(message.getBody(), copy.getBody());
+            assertEquals(Integer.valueOf(1), (Object) copy.getMessageProperties().getHeader(ProcessingRetryPublisher.RETRY_COUNT));
+            CorrelationData confirmation = invocation.getArgument(3);
+            confirmation.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(rabbit).send(eq(RabbitMqConfig.RETRY_EXCHANGE), eq(RabbitMqConfig.PROCESSING_RETRY_KEY), any(Message.class), any(CorrelationData.class));
+        listener.receive(message, channel);
+        verify(channel).basicAck(5, false);
     }
 
     @Test void failedPublishRequeuesOriginalWithoutChangingCount() throws Exception {

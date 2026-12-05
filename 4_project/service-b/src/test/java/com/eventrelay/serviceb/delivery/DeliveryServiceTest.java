@@ -7,6 +7,11 @@ import com.eventrelay.serviceb.delivery.messaging.*;
 import com.eventrelay.serviceb.delivery.outbox.Outbox;
 import com.eventrelay.serviceb.delivery.persistence.DeliveryStore;
 import com.eventrelay.serviceb.endpoint.EndpointGates;
+import com.eventrelay.serviceb.endpoint.EndpointRateLimiter;
+import com.eventrelay.serviceb.endpoint.RateLimitDeferredException;
+import com.eventrelay.serviceb.endpoint.ConcurrencyLimitDeferredException;
+import com.eventrelay.serviceb.endpoint.EndpointCircuitBreaker;
+import com.eventrelay.serviceb.endpoint.CircuitOpenDeferredException;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -14,6 +19,8 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -22,12 +29,19 @@ class DeliveryServiceTest {
     @Mock DeliveryStore store;
     @Mock WebhookSender sender;
     @Mock Outbox outbox;
+    @Mock EndpointRateLimiter rateLimiter;
+    @Mock StringRedisTemplate redis;
+    @Mock StringRedisTemplate breakerRedis;
     DeliveryService service;
     DeliveryCommand command;
 
     @BeforeEach
     void setUp() {
-        service = new DeliveryService(store, sender, new EndpointGates(), outbox, 1000);
+        service = new DeliveryService(store, sender, new EndpointGates(redis, 120000), rateLimiter,
+                new EndpointCircuitBreaker(breakerRedis, 5, 30000, 120000, 3600000), outbox, 1000);
+        lenient().when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any())).thenReturn(1L);
+        lenient().when(breakerRedis.execute(any(RedisScript.class), anyList(), any(), any(), any())).thenReturn("C:123");
+        lenient().when(rateLimiter.tryAcquire(any(), anyInt())).thenReturn(true);
         command =
                 new DeliveryCommand(
                         1,
@@ -47,6 +61,65 @@ class DeliveryServiceTest {
                         3,
                         1,
                         Instant.now());
+    }
+
+    @Test
+    void openCircuitDefersWithoutSpendingRateTokenOrRecordingAttempt() {
+        when(store.lock(command)).thenReturn(new DeliveryRecord(command.deliveryId(), command, "PENDING", 0, 0));
+        when(breakerRedis.execute(any(RedisScript.class), anyList(), any(), any(), any())).thenReturn("");
+        assertThrows(CircuitOpenDeferredException.class, () -> service.process(command));
+        verifyNoInteractions(sender, outbox, rateLimiter);
+        verify(store, never()).result(any(), anyInt(), any(), any(), any());
+        verify(store, never()).processed(any(), any());
+    }
+
+    @Test
+    void concurrencyLimitDefersWithoutRecordingAnAttemptOrSpendingRateToken() {
+        when(store.lock(command)).thenReturn(new DeliveryRecord(command.deliveryId(), command, "PENDING", 0, 0));
+        when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any())).thenReturn(0L);
+        assertThrows(ConcurrencyLimitDeferredException.class, () -> service.process(command));
+        verifyNoInteractions(sender, outbox, rateLimiter);
+        verify(store, never()).result(any(), anyInt(), any(), any(), any());
+        verify(store, never()).processed(any(), any());
+    }
+
+    @Test
+    void rateLimitDefersWithoutRecordingAnAttempt() {
+        when(store.lock(command)).thenReturn(new DeliveryRecord(command.deliveryId(), command, "PENDING", 0, 0));
+        when(rateLimiter.tryAcquire(command.endpointId(), command.rateLimitPerSecond())).thenReturn(false);
+        assertThrows(RateLimitDeferredException.class, () -> service.process(command));
+        verifyNoInteractions(sender, outbox);
+        verify(store, never()).result(any(), anyInt(), any(), any(), any());
+        verify(store, never()).processed(any(), any());
+    }
+
+    @Test
+    void redisFailureDefersWithoutRecordingAnAttempt() {
+        when(store.lock(command)).thenReturn(new DeliveryRecord(command.deliveryId(), command, "PENDING", 0, 0));
+        when(rateLimiter.tryAcquire(command.endpointId(), command.rateLimitPerSecond())).thenThrow(new IllegalStateException("Redis unavailable"));
+        assertThrows(IllegalStateException.class, () -> service.process(command));
+        verifyNoInteractions(sender, outbox);
+        verify(store, never()).result(any(), anyInt(), any(), any(), any());
+    }
+
+    @Test
+    void timeoutRetainsThePermitUntilItsLeaseExpires() throws Exception {
+        when(store.lock(command)).thenReturn(new DeliveryRecord(command.deliveryId(), command, "PENDING", 0, 0));
+        var result = new WebhookResult(null, "Request timed out", true, Instant.now(), Instant.now(), null, null, false, true);
+        when(sender.send(command, 1)).thenReturn(result);
+        assertFalse(service.process(command));
+        verify(redis, never()).execute(any(RedisScript.class), anyList(), anyString());
+        verify(store).result(any(), eq(1), eq("RETRY_SCHEDULED"), eq(result), notNull());
+    }
+
+    @Test
+    void failedPermitReleaseDoesNotRollbackSuccessfulWebhook() throws Exception {
+        when(store.lock(command)).thenReturn(new DeliveryRecord(command.deliveryId(), command, "PENDING", 0, 0));
+        when(sender.send(command, 1)).thenReturn(new WebhookResult(204, null, false, Instant.now(), Instant.now()));
+        when(store.completion(command.deliveryId())).thenReturn(completion("SUCCEEDED", 1, 204, null));
+        when(redis.execute(any(RedisScript.class), anyList(), anyString())).thenThrow(new IllegalStateException("Redis unavailable"));
+        assertFalse(service.process(command));
+        verify(store).result(any(), eq(1), eq("SUCCEEDED"), any(), isNull());
     }
 
     @Test

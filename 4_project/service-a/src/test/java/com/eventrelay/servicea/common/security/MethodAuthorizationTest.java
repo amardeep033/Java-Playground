@@ -8,6 +8,9 @@ import com.eventrelay.servicea.delivery.persistence.DeliveryProjectionStore;
 import com.eventrelay.servicea.endpoint.EndpointDeliveryReader;
 import com.eventrelay.servicea.event.EventIngestionService;
 import com.eventrelay.servicea.event.EventStore;
+import com.eventrelay.servicea.event.IngestionRateLimiter;
+import com.eventrelay.servicea.event.dto.IngestRequest;
+import org.springframework.web.server.ResponseStatusException;
 import com.eventrelay.servicea.eventtype.EventTypeRepository;
 import com.eventrelay.servicea.monitoring.MonitoringService;
 import com.eventrelay.servicea.monitoring.MonitoringStore;
@@ -40,7 +43,7 @@ class MethodAuthorizationTest {
             assertThrows(AccessDeniedException.class, () -> monitoring.replay(app, UUID.randomUUID(), "key", "request"));
             assertThrows(AccessDeniedException.class, () -> events.details(app, UUID.randomUUID(), "key", false));
             assertThrows(AccessDeniedException.class, () -> events.receive(app, "key", "request", null));
-            verifyNoInteractions(context.getBean(MonitoringStore.class), context.getBean(EventStore.class));
+            verifyNoInteractions(context.getBean(MonitoringStore.class), context.getBean(EventStore.class), context.getBean(IngestionRateLimiter.class));
         } finally {
             SecurityContextHolder.clearContext();
         }
@@ -58,18 +61,32 @@ class MethodAuthorizationTest {
         }
     }
 
+    @Test void authorizedIngestionReachesRateLimiter() {
+        try (var context = new AnnotationConfigApplicationContext(Config.class)) {
+            UUID app = UUID.randomUUID();
+            SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                    new ApiKeyPrincipal(UUID.randomUUID(), app), null, List.of()));
+            assertThrows(ResponseStatusException.class, () -> context.getBean(EventIngestionService.class)
+                    .receive(app, "key", null, new IngestRequest("order.created", new ObjectMapper().createObjectNode())));
+            verify(context.getBean(IngestionRateLimiter.class)).enforce(app);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
     @Configuration
     @EnableMethodSecurity
     static class Config {
         @Bean ApiKeyService keys() { return mock(ApiKeyService.class); }
         @Bean ApplicationAuthorization applicationAuthorization(ApiKeyService keys) { return new ApplicationAuthorization(keys, mock(ResourceAccess.class)); }
         @Bean MonitoringStore monitoringStore() { return mock(MonitoringStore.class); }
+        @Bean IngestionRateLimiter rateLimiter() { return mock(IngestionRateLimiter.class); }
         @Bean EventStore eventStore() { return mock(EventStore.class); }
         @Bean MonitoringService monitoringService(ApplicationAuthorization authorization, MonitoringStore store) {
             return new MonitoringService(authorization, mock(ResourceAccess.class), store, mock(DeliveryProjectionStore.class), mock(EndpointDeliveryReader.class), mock(EventTypeRepository.class), mock(Outbox.class));
         }
-        @Bean EventIngestionService eventIngestionService(ApplicationAuthorization authorization, EventStore store) {
-            return new EventIngestionService(authorization, mock(ResourceAccess.class), mock(EventTypeRepository.class), mock(EndpointDeliveryReader.class), store, mock(DeliveryProjectionStore.class), mock(Outbox.class), new ObjectMapper());
+        @Bean EventIngestionService eventIngestionService(ApplicationAuthorization authorization, EventStore store, IngestionRateLimiter rateLimiter) {
+            return new EventIngestionService(authorization, mock(ResourceAccess.class), mock(EventTypeRepository.class), mock(EndpointDeliveryReader.class), store, mock(DeliveryProjectionStore.class), mock(Outbox.class), new ObjectMapper(), rateLimiter);
         }
     }
 }

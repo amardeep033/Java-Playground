@@ -112,7 +112,7 @@ public class WebhookSender implements AutoCloseable {
             request.cancel();
             future.cancel(true);
             return new WebhookResult(responseStatus.get(), responseStatus.get() == null ? "Request timed out" : "Response read timed out",
-                    true, started, Instant.now(), null, responseType.get(), false);
+                    true, started, Instant.now(), null, responseType.get(), false, true);
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
             while (cause != null) {

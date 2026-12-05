@@ -41,11 +41,19 @@ class EventIngestionServiceTest {
     @Mock EventStore store;
     @Mock DeliveryProjectionStore deliveries;
     @Mock Outbox outbox;
+    @Mock IngestionRateLimiter rateLimiter;
     ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     UUID appId = UUID.randomUUID();
     UUID typeId = UUID.randomUUID();
     EventIngestionService service;
-    @BeforeEach void setUp() { principal(appId); service = new EventIngestionService(new ApplicationAuthorization(keys, access), access, types, new EndpointDeliveryReader(endpoints), store, deliveries, outbox, mapper); }
+    @BeforeEach void setUp() { principal(appId); service = new EventIngestionService(new ApplicationAuthorization(keys, access), access, types, new EndpointDeliveryReader(endpoints), store, deliveries, outbox, mapper, rateLimiter); }
+
+    @Test void deniedRateLimitStopsBeforeDatabaseWork() {
+        doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS)).when(rateLimiter).enforce(appId);
+        var error = assertThrows(ResponseStatusException.class, () -> service.receive(appId, "key", "new", new IngestRequest("order.created", mapper.createObjectNode())));
+        assertEquals(429, error.getStatusCode().value());
+        verifyNoInteractions(access, store, outbox);
+    }
 
     @Test void sameKeyAndReorderedJsonReturnOriginalReceiptWithoutPublishing() throws Exception {
 

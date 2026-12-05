@@ -15,3 +15,31 @@ To recover a message:
 5. Confirm that RabbitMQ accepted and routed the replacement before acknowledging and removing the original DLQ message. A crash between publishing and removal can create duplicates; webhook receivers must use the delivery idempotency key. Do not purge a DLQ as a routine recovery step.
 
 RabbitMQ's default TTL/dead-letter forwarding has its own delivery-safety limitations; publisher confirmation for the initial republish does not guarantee every later dead-letter transfer.
+
+## Redis event ingestion rate limiter
+
+Service A uses a Redis token bucket per application across all Service A instances and API keys. Authorized ingestion requests, including idempotent retries, consume a token. Configure `INGESTION_RATE_PER_SECOND` (default 100), `INGESTION_RATE_BURST_SECONDS` (default 1), and `INGESTION_RATE_KEY_TTL_MS` (default 120000; at least the bucket refill time). A depleted bucket returns HTTP 429; Redis failures return HTTP 503. Redis state loss resets the buckets. Start Redis before Service A and configure its connection as described below.
+
+## Redis webhook rate limiter
+
+Start the local broker and Redis with `scripts/1_run_infrastructure.sh`, or start Redis separately with `docker compose -f devops/redis.compose.yml up -d` before running Service B. Use one option for Redis to avoid a port conflict. Configure `REDIS_HOST`, `REDIS_PORT`, and optionally `REDIS_PASSWORD` for another instance. The local compose file is intended for development only.
+
+Service B enforces the configured endpoint requests per second with a Redis token bucket shared by instances. `WEBHOOK_RATE_BURST_SECONDS` controls bucket capacity (default 1 second of traffic); `WEBHOOK_RATE_KEY_TTL_MS` controls idle key expiration (default 120000 ms, with a minimum of the bucket refill time). Configure Redis connection and command timeouts with `REDIS_CONNECT_TIMEOUT` and `REDIS_COMMAND_TIMEOUT` (defaults: 2 seconds).
+
+If a bucket is empty, the original command is deferred through the existing processing retry queue without consuming a webhook attempt or increasing the processing error count. Its existing queue TTL determines when it is tried again. Redis failures fail closed and follow the bounded processing-error retry path; prolonged failures can put messages in the delivery DLQ. The concurrency gate uses Redis permits across Service B instances. Redis state loss resets buckets; production Redis availability and persistence must be planned accordingly.
+
+## Redis webhook concurrency limit
+
+Service B uses an owned Redis permit per in-flight webhook, shared across instances. When an endpoint has no available permit, the delivery is deferred through the processing retry queue without consuming a webhook attempt or processing retry. Redis acquisition failures use the existing bounded processing-error retry path.
+
+`WEBHOOK_CONCURRENCY_LEASE_MS` controls permit expiry (default 120000 ms; accepted range 70000–3600000 ms). If a worker crashes or a permit release fails, the slot becomes available after the lease. When webhook cancellation is still in progress, Service B retains the permit until expiry rather than releasing it immediately.
+
+The lease is not renewed. A long process pause or a network task that outlives its lease can allow another delivery to start while the previous task is still active; Redis state loss can also reset the limiter. Configure the lease with a suitable margin and treat the limit as best effort under those failure conditions, not an absolute guarantee. Both rate and concurrency limits use the endpoint configuration captured in each delivery command; old and new configuration snapshots can coexist.
+
+## Redis endpoint circuit breaker
+
+Service B shares circuit state by endpoint ID. By default, five consecutive endpoint failures open the breaker for 30 seconds. Failures are HTTP 5xx, 408, 425, 429, DNS/network errors, and response timeouts/read failures. Other HTTP responses reset the failure count; local signing and destination-policy failures are neutral. When the open period ends, one instance owns a half-open probe. A successful response closes the circuit; a failed probe reopens it. Open circuits defer the same message without spending a webhook attempt or processing retry.
+
+Configure `WEBHOOK_CIRCUIT_FAILURE_THRESHOLD` (default 5), `WEBHOOK_CIRCUIT_OPEN_MS` (30000), `WEBHOOK_CIRCUIT_PROBE_LEASE_MS` (120000), and `WEBHOOK_CIRCUIT_STATE_TTL_MS` (3600000). The probe lease must be at least 70000 ms; state TTL must be at least the open period plus probe lease. A crashed or interrupted probe remains reserved until its lease expires. Redis unavailability before a send uses the existing bounded processing-error retry path. A Redis failure while recording an already completed send is logged; the delivery is not resent solely because that update failed.
+
+Breaker results and the database transaction are not atomic: a transaction rollback after a webhook may cause a repeat attempt and repeated breaker observations. Redis state loss resets the breaker. A process pause or request lasting longer than the probe lease may allow overlapping probes. The breaker is shared across instances but is best effort under these failures.

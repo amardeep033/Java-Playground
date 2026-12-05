@@ -1,0 +1,55 @@
+1. Direct Redis access
+- Regular Redis operations — GET, SET, DEL
+- Atomic Redis operations — INCR, DECR, SET NX
+- Redis transactions — MULTI, EXEC
+- Lua scripts — atomic execution of multiple operations
+- Pipelining — batch operations, not necessarily atomic
+
+2. Spring Cache with Redis provider
+- @Cacheable
+- @CachePut
+- @CacheEvict
+- RedisCacheManager
+
+-----------------
+
+Why not Spring Cache for login? @Cacheable and the other cache annotations are intended for caching method results. A distributed rate limiter needs an atomic decision across concurrent requests: check the limit, update the count, and manage expiry together. Redis scripts are a better fit for that operation. Spring Cache abstraction, Redis rate-limiting atomicity
+For login, applicationId usually isn’t available yet: the caller has not authenticated. An IP address and a hash of the normalized login email are more suitable candidate keys; the exact limits still need to be decided.
+Lua is the suggested starting method for these rows, but it isn’t the only possible method. Simple counters may use Redis atomic operations or transactions. Pipelining alone does not make a multi-step check-and-update atomic, and regular GET followed by SET can race across instances.
+No @Cacheable, @CachePut, @CacheEvict, or RedisCacheManager is needed for this first scope. We can introduce Spring Cache later if a specific data-caching use case warrants it.
+
+-----------------
+
+| Order | Service | What | Type | Per | Algorithm | Priority | Method | Already implemented | Redis data structure | Redis unavailable |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | **A** | Event ingestion | Inbound rate limiter | Application ID; optionally API key ID | Token bucket | Required | **Direct Redis access — Lua script** to atomically check and update a token bucket with expiry | Implemented: per-application Redis token bucket in `event/IngestionRateLimiter.java` | Hash: tokens, last refill timestamp | Fail closed: HTTP 503 |
+| 5 | **A** | Login | Inbound rate limiter | IP address and/or normalized email hash | Fixed window counter | Required | **Direct Redis access — Lua script** for atomic counting and expiry. Keep the existing database-backed account lockout. | Database-backed email lockout in `auth/AuthService.java`; Redis rate limiter not implemented | String: counter with TTL | Fail closed: HTTP 503 |
+| 6 | **A** | Other public authentication routes | Inbound rate limiter | IP address; possibly a route-specific identity | Fixed window counter | Optional | **Direct Redis access — Lua script** with a separate limit for each selected route | Not implemented | String: counter with TTL | To be decided |
+| 7 | **A** | Other API calls | Inbound rate limiter | API key ID, authenticated user ID, or application ID, depending on the route | Token bucket | Optional | **Direct Redis access — Lua script**. Define the policy before adding it. | Not implemented | Hash: token bucket | To be decided |
+| 1 | **B** | Webhook sends | Outbound rate limiter | Endpoint ID, across Service B instances | Token bucket | Required | **Direct Redis access — Lua script** to atomically check and update the endpoint’s rate state | Implemented: Redis-backed token bucket in `endpoint/EndpointRateLimiter.java` | Hash: tokens, last refill timestamp | Defer delivery |
+| 2 | **B** | In-flight webhook sends | Concurrency limiter | Endpoint ID, across Service B instances | Distributed semaphore | Required | **Direct Redis access — Lua scripts** to acquire and release owned, expiring permits | Implemented: Redis-backed owned, expiring permits in `endpoint/EndpointGates.java` | Sorted set: permit ID and expiration timestamp | Defer delivery |
+| 3 | **B** | Unhealthy webhook endpoint | Circuit breaker | Endpoint ID, across Service B instances | CLOSED, OPEN, HALF_OPEN | Required | **Direct Redis access — Lua scripts** to atomically update breaker state and control half-open probes | Implemented: Redis-backed breaker in `endpoint/EndpointCircuitBreaker.java` | Hash: state, failure count, timestamps, probe ownership | Defer delivery |
+
+-----------------
+
+Implementation notes
+- Implement the five required features first; optional rate limiters can reuse the implementations later.
+- Reuse token bucket logic for Service A and B and fixed-window logic for public authentication routes.
+- Replace the in-memory gates in `EndpointGates.java` with Redis-backed gates.
+- Store Lua scripts under each service’s `src/main/resources/redis/`.
+- Keep the database-backed login lockout unchanged.
+- Configure limits, delays and expiration times.
+- Service B Redis failures may use `delivery.processing.retry` without increasing the webhook attempt count. This queue has a finite processing retry limit; exhaustion sends the message to the delivery DLQ and requires monitoring and recovery.
+
+-----------------
+
+Redis unavailable policy
+Feature	Behaviour
+Login rate limiter	Fail closed — HTTP 503
+Event ingestion rate limiter	Fail closed — HTTP 503
+Webhook rate limiter	Defer delivery
+Concurrency limiter	Defer delivery
+Circuit breaker	Defer delivery
+
+-----------------
+

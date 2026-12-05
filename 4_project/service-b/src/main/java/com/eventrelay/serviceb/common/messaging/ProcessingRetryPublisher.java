@@ -40,6 +40,15 @@ public class ProcessingRetryPublisher {
             return Result.EXHAUSTED;
         }
         var copy = MessageBuilder.fromClonedMessage(original).setHeader(RETRY_COUNT, count + 1).build();
+        return publishCopy(copy, exchange, routingKey);
+    }
+
+    // Rate-limited messages were not attempted; preserve the processing retry count as well.
+    public Result defer(Message original, String exchange, String routingKey) {
+        return publishCopy(MessageBuilder.fromClonedMessage(original).build(), exchange, routingKey);
+    }
+
+    private Result publishCopy(Message copy, String exchange, String routingKey) {
         copy.getMessageProperties().setDeliveryMode(MessageDeliveryMode.PERSISTENT);
         copy.getMessageProperties().setExpiration(null); // queue TTL controls the retry delay
         var correlation = new CorrelationData(UUID.randomUUID().toString());

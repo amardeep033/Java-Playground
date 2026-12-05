@@ -31,6 +31,7 @@ import static com.eventrelay.servicea.ingress.IncomingRequestContext.*;
 @Service
 @Transactional
 public class EventIngestionService {
+    private final IngestionRateLimiter rateLimiter;
     private final ApplicationAuthorization authorization;
     private final ResourceAccess access;
     private final EventTypeRepository types;
@@ -42,7 +43,8 @@ public class EventIngestionService {
 
     public EventIngestionService(ApplicationAuthorization authorization, ResourceAccess access, EventTypeRepository types,
             EndpointDeliveryReader endpoints, EventStore store, DeliveryProjectionStore deliveries, Outbox outbox,
-            ObjectMapper mapper) {
+            ObjectMapper mapper, IngestionRateLimiter rateLimiter) {
+        this.rateLimiter = rateLimiter;
         this.authorization = authorization;
         this.access = access;
         this.types = types;
@@ -59,6 +61,7 @@ public class EventIngestionService {
     @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
     public EventAccepted receive(UUID app_id, String api_key, String idempotency_key, IngestRequest request) {
 
+        rateLimiter.enforce(app_id);
         IncomingRequestContext.eventType(request.eventType());
 
         // check1: @PreAuthorize before entry

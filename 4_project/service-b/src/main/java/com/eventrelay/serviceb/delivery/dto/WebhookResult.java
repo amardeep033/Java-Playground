@@ -10,10 +10,15 @@ public record WebhookResult(
         Instant completedAt,
         String responseBody,
         String contentType,
-        boolean responseTruncated) {
+        boolean responseTruncated,
+        boolean cancellationPending) {
+    public WebhookResult(Integer status, String error, boolean retryable, Instant started, Instant completed,
+            String responseBody, String contentType, boolean responseTruncated) {
+        this(status, error, retryable, started, completed, responseBody, contentType, responseTruncated, false);
+    }
     public WebhookResult(
             Integer status, String error, boolean retryable, Instant started, Instant completed) {
-        this(status, error, retryable, started, completed, null, null, false);
+        this(status, error, retryable, started, completed, null, null, false, false);
     }
 
     public boolean succeeded() {

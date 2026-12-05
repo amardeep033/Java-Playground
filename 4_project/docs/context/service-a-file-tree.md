@@ -83,60 +83,62 @@
 | 70 | event | `event/EventController.java` | 🟢 |
 | 71 | event | `event/EventIngestionService.java` | 🟡 |
 | 72 | event | `event/EventStore.java` | 🟢 |
+| 73 | event | `event/IngestionRateLimiter.java` | 🔴 |
 
 
-| 73 | eventtype | `eventtype/dto/Activation.java` | 🟢 |
-| 74 | eventtype | `eventtype/dto/EventTypeResponse.java` | 🟢 |
-| 75 | eventtype | `eventtype/dto/RegisterEventType.java` | 🟢 |
-| 76 | eventtype | `eventtype/dto/UpdateDescription.java` | 🟢 |
-| 77 | eventtype | `eventtype/EventType.java` | 🟢 |
-| 78 | eventtype | `eventtype/EventTypeController.java` | 🟢 |
-| 79 | eventtype | `eventtype/EventTypeRepository.java` | 🔴 |
-| 80 | eventtype | `eventtype/EventTypeService.java` | 🔴 |
+| 74 | eventtype | `eventtype/dto/Activation.java` | 🟢 |
+| 75 | eventtype | `eventtype/dto/EventTypeResponse.java` | 🟢 |
+| 76 | eventtype | `eventtype/dto/RegisterEventType.java` | 🟢 |
+| 77 | eventtype | `eventtype/dto/UpdateDescription.java` | 🟢 |
+| 78 | eventtype | `eventtype/EventType.java` | 🟢 |
+| 79 | eventtype | `eventtype/EventTypeController.java` | 🟢 |
+| 80 | eventtype | `eventtype/EventTypeRepository.java` | 🔴 |
+| 81 | eventtype | `eventtype/EventTypeService.java` | 🔴 |
 
 
-| 81 | ingress | `ingress/dto/IncomingRequestEntry.java` | 🟢 |
-| 82 | ingress | `ingress/IncomingRequestContext.java` | 🟢 |
-| 83 | ingress | `ingress/IncomingRequestController.java` | 🟢 |
-| 84 | ingress | `ingress/IncomingRequestFilter.java` | 🟢 |
-| 85 | ingress | `ingress/IncomingRequestService.java` | 🟢 |
-| 86 | ingress | `ingress/IncomingRequestStore.java` | 🟢 |
+| 82 | ingress | `ingress/dto/IncomingRequestEntry.java` | 🟢 |
+| 83 | ingress | `ingress/IncomingRequestContext.java` | 🟢 |
+| 84 | ingress | `ingress/IncomingRequestController.java` | 🟢 |
+| 85 | ingress | `ingress/IncomingRequestFilter.java` | 🟢 |
+| 86 | ingress | `ingress/IncomingRequestService.java` | 🟢 |
+| 87 | ingress | `ingress/IncomingRequestStore.java` | 🟢 |
 
 
-| 87 | monitoring | `monitoring/dto/EventSummary.java` | 🟢 |
-| 88 | monitoring | `monitoring/dto/DeliverySummary.java` | 🟢 |
-| 89 | monitoring | `monitoring/dto/DeliveryAttempt.java` | 🟢 |
-| 90 | monitoring | `monitoring/dto/DeliveryDetails.java` | 🟢 |
-| 91 | monitoring | `monitoring/dto/ReplayReceipt.java` | 🟢 |
-| 92 | monitoring | `monitoring/dto/MonitoringSummary.java` | 🟢 |
-| 93 | monitoring | `monitoring/MonitoringController.java` | 🟢 |
-| 94 | monitoring | `monitoring/MonitoringService.java` | 🟡 |
-| 95 | monitoring | `monitoring/MonitoringStore.java` | 🟢 |
+| 88 | monitoring | `monitoring/dto/EventSummary.java` | 🟢 |
+| 89 | monitoring | `monitoring/dto/DeliverySummary.java` | 🟢 |
+| 90 | monitoring | `monitoring/dto/DeliveryAttempt.java` | 🟢 |
+| 91 | monitoring | `monitoring/dto/DeliveryDetails.java` | 🟢 |
+| 92 | monitoring | `monitoring/dto/ReplayReceipt.java` | 🟢 |
+| 93 | monitoring | `monitoring/dto/MonitoringSummary.java` | 🟢 |
+| 94 | monitoring | `monitoring/MonitoringController.java` | 🟢 |
+| 95 | monitoring | `monitoring/MonitoringService.java` | 🟡 |
+| 96 | monitoring | `monitoring/MonitoringStore.java` | 🟢 |
 
 
-| 96 | user | `user/dto/ChangePassword.java` | 🟢 |
-| 97 | user | `user/dto/Signup.java` | 🟢 |
-| 98 | user | `user/dto/UserResponse.java` | 🟢 |
-| 99 | user | `user/UserAccount.java` | 🟢 |
-| 100 | user | `user/UserAccountRepository.java` | 🔴 |
-| 101 | user | `user/UserController.java` | 🟢 |
-| 102 | user | `user/UserService.java` | 🔴 |
+| 97 | user | `user/dto/ChangePassword.java` | 🟢 |
+| 98 | user | `user/dto/Signup.java` | 🟢 |
+| 99 | user | `user/dto/UserResponse.java` | 🟢 |
+| 100 | user | `user/UserAccount.java` | 🟢 |
+| 101 | user | `user/UserAccountRepository.java` | 🔴 |
+| 102 | user | `user/UserController.java` | 🟢 |
+| 103 | user | `user/UserService.java` | 🔴 |
 
 
-| 103 | workspace | `workspace/dto/AccountUpdate.java` | 🔴 |
-| 104 | workspace | `workspace/dto/ClientUser.java` | 🔴 |
-| 105 | workspace | `workspace/dto/ResetPassword.java` | 🔴 |
-| 106 | workspace | `workspace/AuditLogs.java` | 🔴 |
-| 107 | workspace | `workspace/ClientController.java` | 🔴 |
-| 108 | workspace | `workspace/ClientService.java` | 🔴 |
-| 109 | workspace | `workspace/WorkspaceController.java` | 🔴 |
-| 110 | workspace | `workspace/WorkspaceService.java` | 🔴 |
+| 104 | workspace | `workspace/dto/AccountUpdate.java` | 🔴 |
+| 105 | workspace | `workspace/dto/ClientUser.java` | 🔴 |
+| 106 | workspace | `workspace/dto/ResetPassword.java` | 🔴 |
+| 107 | workspace | `workspace/AuditLogs.java` | 🔴 |
+| 108 | workspace | `workspace/ClientController.java` | 🔴 |
+| 109 | workspace | `workspace/ClientService.java` | 🔴 |
+| 110 | workspace | `workspace/WorkspaceController.java` | 🔴 |
+| 111 | workspace | `workspace/WorkspaceService.java` | 🔴 |
 
 
-| 111 | other | `ServiceAApplication.java` | 🟢 |
-| 112 | other | `src/main/resources/application.properties` | 🟢 |
-| 113 | other | `src/main/resources/db/schema.sql` | 🟢 |
-| 114 | other | `pom.xml` | 🟢 |
+| 112 | other | `ServiceAApplication.java` | 🟢 |
+| 113 | other | `src/main/resources/application.properties` | 🟢 |
+| 114 | other | `src/main/resources/db/schema.sql` | 🟢 |
+| 115 | other | `src/main/resources/redis/token_bucket.lua` | 🔴 |
+| 116 | other | `pom.xml` | 🟢 |
 
 
-| 115 | tests | `test` | 🔴 |
+| 117 | tests | `test` | 🔴 |

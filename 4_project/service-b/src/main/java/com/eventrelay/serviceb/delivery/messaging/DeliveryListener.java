@@ -2,6 +2,9 @@ package com.eventrelay.serviceb.delivery.messaging;
 
 import com.eventrelay.serviceb.common.config.RabbitMqConfig;
 import com.eventrelay.serviceb.delivery.DeliveryService;
+import com.eventrelay.serviceb.endpoint.RateLimitDeferredException;
+import com.eventrelay.serviceb.endpoint.ConcurrencyLimitDeferredException;
+import com.eventrelay.serviceb.endpoint.CircuitOpenDeferredException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
@@ -59,6 +62,13 @@ public class DeliveryListener {
                 // Path A :: main - processed - acknowledged
                 // Note: acknowledge in case of success + retry both -- so that rabbitmq dont send back the same msg again
                 channel.basicAck(tag, false);
+        } catch (RateLimitDeferredException | ConcurrencyLimitDeferredException | CircuitOpenDeferredException ex) {
+            // Rate/concurrency limit or open circuit -- defer the same message without consuming an attempt.
+            var result = retry.defer(message, RabbitMqConfig.RETRY_EXCHANGE, RabbitMqConfig.PROCESSING_RETRY_KEY);
+            if (result == ProcessingRetryPublisher.Result.PUBLISHED)
+                channel.basicAck(tag, false);
+            else
+                channel.basicNack(tag, false, true);
         } catch (IllegalArgumentException ex) {
             // reject and dont retry -- pass to dlq
             channel.basicReject(tag, false);
