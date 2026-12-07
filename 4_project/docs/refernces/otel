@@ -1,0 +1,59 @@
+// 1. spring-boot-starter-actuator - for Actuator, which handles health checks and exposes operational endpoints.
+// 2. micrometer-registry-prometheus - for exposing Micrometer metrics in Prometheus format; it does not install a Prometheus server.
+// 3. opentelemetry-spring-boot-starter - for OpenTelemetry instrumentation and export; this demo uses it for logs and traces.
+
+private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+private final Tracer tracer;
+private final MeterRegistry meters;
+
+Timer.Sample sample = Timer.start(meters);
+Span order = tracer.spanBuilder("place-order").startSpan();
+String outcome = "success";
+try (Scope ignored = order.makeCurrent()) {
+    order.setAttribute("order.item", "coffee");
+    try {
+        checkStock(); //fn1
+        takePayment(fail); //fn2
+        log.atInfo().addKeyValue("event", "order.completed").log("Coffee ordered");
+    } catch (RuntimeException | InterruptedException e) {
+        outcome = "error";
+        order.recordException(e);
+        order.setStatus(StatusCode.ERROR, e.getMessage());
+        log.atWarn().addKeyValue("event", "order.failed").log(e.getMessage());
+        throw e;
+    }
+} finally {
+    meters.counter("orders.requests", "outcome", outcome).increment();
+    long nanos = sample.stop(meters.timer("orders.duration", "outcome", outcome));
+    meters.timer("orders.latency", "outcome", outcome).record(nanos, TimeUnit.NANOSECONDS);
+    order.end();
+}
+
+------------------------------------
+
+Traces - @WithSpan + @NewSpan + @Observed + @Timed
+Metrics - @Observed + @Timed + @Counted
+
+private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+
+@Observed(name = "orders", contextualName = "place-order")
+public void placeOrder(boolean fail) throws InterruptedException {
+    Span.current().setAttribute("order.item", "coffee");
+    try {
+        checkStock();
+        takePayment(fail);
+        log.atInfo()
+           .addKeyValue("event", "order.completed")
+           .log("Coffee ordered");
+
+    } catch (RuntimeException | InterruptedException e) {
+        log.atWarn()
+           .addKeyValue("event", "order.failed")
+           .setCause(e)
+           .log("Coffee order failed");
+        throw e;
+    }
+}
+
+-------------------------
+

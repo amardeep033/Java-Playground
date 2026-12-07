@@ -1,0 +1,54 @@
+0. pom.xml
+- dep ---  external library your application code needs to compile and run --- spring-boot-starter-grpc-server
+- plugin --- tool that executes tasks to build, test, or package your project --- protobuf-maven-plugin
+
+1. write proto file
+    - contains messages : req, resp --- Book, BookId, CreateBookRequest, DeleteBookRequest, UpdateBookRequest
+    - contains rpc : routes --- CRUD
+
+2. generate java class -- `mvn clean compile` reads main/proto if plugin is added -- app/target/generated-sources/protobuf/java or grpc-java/com/example/grpc/proto/
+- Message classes --- java --- Book, BookId, CreateBookRequest, DeleteBookRequest, UpdateBookRequest
+- Service classes --- grpc-java --- BookServiceGrpc
+    - UserServiceImplBase --- Server --- Implement CRUD methods
+    - UserServiceBlockingStub --- Client --- Call CRUD methods remotely
+    - UserServiceStub
+    - UserServiceFutureStub
+
+3. Implement the gRPC service
+    - BookService extends BookServiceGrpc.BookServiceImplBase --- and override functions like createBook
+    - Creating a generated message --- Instead of using a constructor, Protobuf uses a builder
+    - BookId request, StreamObserver<Book> response 
+        - BookId, Book --- generated
+        - StreamObserver --- In gRPC, the generated server method has a void return type. You send the response through responseObserver
+        - response.onNext(book); --- Send response to client
+        - response.onCompleted(); --- Successfully finish the call
+        - onError(error) --- Finish the call with an error
+        - Why is it designed like this? Because gRPC also supports streaming, where a server can send multiple responses during a single call.
+
+4. call and response:
+- userStub.getUser(request); -- It looks like a normal Java method call, but internally it makes a network request to Service B. That is why it is called RPC — Remote Procedure Call.
+- status
+REST	gRPC equivalent
+200 OK	OK
+400 Bad Request	INVALID_ARGUMENT
+401 Unauthorized	UNAUTHENTICATED
+403 Forbidden	PERMISSION_DENIED
+404 Not Found	NOT_FOUND
+409 Conflict	ALREADY_EXISTS (for duplicates)
+429 Too Many Requests	RESOURCE_EXHAUSTED
+500 Internal Server Error	INTERNAL
+503 Service Unavailable	UNAVAILABLE
+504 Gateway Timeout	DEADLINE_EXCEEDED
+
+5. server:
+- Server server = ServerBuilder.forPort(port).addService(new BookService()).build().start();
+- With this plain Java gRPC server, each service implementation must be registered with the server builder. You can chain addService() calls.
+- Frameworks like Spring gRPC and Quarkus can provide automatic service discovery and registration, but this sample uses explicit registration to show what the server hosts.
+
+6. client:
+- ManagedChannel channel = ManagedChannelBuilder.forAddress("localhost", port).usePlaintext().build();
+- var client = BookServiceGrpc.newBlockingStub(channel).withDeadlineAfter(10, TimeUnit.SECONDS);
+- Book created = client.createBook(CreateBookRequest.newBuilder().setTitle("Clean Code").setAuthor("Robert Martin").build());
+- client.getBook(BookId.newBuilder().setId(created.getId()).build())
+- client.updateBook(UpdateBookRequest.newBuilder().setId(id.getId()).setTitle("Clean Code, updated").setAuthor("Robert Martin").build())
+- client.deleteBook(BookId.newBuilder().setId(created.getId()).build())

@@ -6,10 +6,9 @@ constants
 rename service name
 warnings
 common
-
------------------------------
-
 listener threads blocked
+benchmark + test
+UI - docs
 
 -----------------------------
 
@@ -17,8 +16,3 @@ Observability
 
 Deployment
 Docs
-
------------------------------
-
-read cb and rate limiter implementations 
-read grpc implementations
