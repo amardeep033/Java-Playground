@@ -19,6 +19,7 @@ class WebhookSenderTest {
     SigningSecrets secrets;
     AtomicInteger calls;
 
+    io.micrometer.core.instrument.simple.SimpleMeterRegistry meters;
     @BeforeEach void setup() throws Exception {
         calls = new AtomicInteger();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -56,9 +57,10 @@ class WebhookSenderTest {
         });
         server.start();
         secrets = mock(SigningSecrets.class);
-        sender = new WebhookSender(secrets, true);
+        meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        sender = new WebhookSender(secrets, new PublicDestinationResolver(true), meters);
     }
-    @AfterEach void close() throws Exception { sender.close(); server.stop(0); }
+    @AfterEach void close() throws Exception { sender.close(); server.stop(0); meters.close(); }
 
     @Test void sendsToExplicitLocalTestReceiverAndBoundsPreview() throws Exception {
         when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
@@ -68,6 +70,17 @@ class WebhookSenderTest {
         assertEquals(4096, result.responseBody().length());
         assertEquals(1, calls.get());
     }
+    @Test void attemptTimerSeparatesOutcomesWithoutBusinessIdLabels() throws Exception {
+        when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
+        assertTrue(sender.send(command(url("/hook")), 1).succeeded());
+        assertFalse(sender.send(command(url("/failure")), 1).succeeded());
+        assertEquals(1, meters.get("event_relay.webhook.attempt.duration").tags("outcome", "success", "status_class", "2xx").timer().count());
+        assertEquals(1, meters.get("event_relay.webhook.attempt.duration").tags("outcome", "http_failure", "status_class", "5xx").timer().count());
+        for (var meter : meters.getMeters())
+            assertEquals(java.util.Set.of("outcome", "status_class"), meter.getId().getTags().stream()
+                    .map(io.micrometer.core.instrument.Tag::getKey).collect(java.util.stream.Collectors.toSet()));
+    }
+
     @Test void neverFollowsRedirects() throws Exception {
         when(secrets.signature(any(), any(), any(), anyLong(), any())).thenReturn("v1,test");
         var result = sender.send(command(url("/redirect")), 1);

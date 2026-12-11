@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS service_b.outbox_messages (
     exchange_name character varying(120) NOT NULL,
     routing_key character varying(120) NOT NULL,
     payload jsonb NOT NULL,
+    traceparent text,
+    tracestate text,
     attempt_count integer DEFAULT 0 NOT NULL,
     available_at timestamp with time zone DEFAULT now() NOT NULL,
     locked_until timestamp with time zone,
@@ -71,3 +73,7 @@ CREATE INDEX IF NOT EXISTS idx_outbox_pending ON service_b.outbox_messages USING
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_completion_message ON service_b.deliveries(completion_message_id) WHERE is_final;
 CREATE INDEX IF NOT EXISTS idx_final_delivery_cursor ON service_b.deliveries(finalized_at,id) WHERE is_final;
+
+-- Upgrade previously initialized databases; trace metadata is optional for old rows.
+ALTER TABLE service_b.outbox_messages ADD COLUMN IF NOT EXISTS traceparent text;
+ALTER TABLE service_b.outbox_messages ADD COLUMN IF NOT EXISTS tracestate text;

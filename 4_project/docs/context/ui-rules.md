@@ -185,7 +185,9 @@ Backend architecture:
 - gRPC between backend services.
 - RabbitMQ for asynchronous communication.
 - PostgreSQL for persistence.
-- Redis for caching and rate limiting.
+- Redis for distributed rate limits, leased concurrency permits and shared circuit breaker state. Configuration/auth caching is not implemented.
+
+Current observability boundary: UI counts, audit logs, incoming requests, deliveries and attempts remain backed by Service A's SQL APIs. Jaeger traces and Prometheus operational metrics use separate local tooling; the integration does not add a telemetry page or replace product history. Do not call private gRPC or management ports directly from the browser, or invent UI telemetry APIs.
 
 The backend already exists. Do not implement or redesign backend functionality.
 
@@ -481,4 +483,4 @@ Do not add technologies or features without justification.
 
 When requirements are ambiguous, inspect the existing backend and repository first. Ask a focused clarification only when necessary.
 
-Build Event Relay as something a senior engineer would be proud to demonstrate in an SDE-3 interview.
+Build Event Relay as something a senior engineer would be proud to demonstrate in an SDE-2 interview.

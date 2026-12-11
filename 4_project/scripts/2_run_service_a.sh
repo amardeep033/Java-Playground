@@ -74,4 +74,9 @@ if ! command -v mvn >/dev/null 2>&1; then
   echo "Maven and Java 21 are required to start Service A." >&2
   exit 1
 fi
+OTEL_COMPONENT=event-relay-service-a
+source "$PROJECT_DIR/scripts/otel-env.sh"
+if [[ "${OTEL_ENABLED:-true}" == "true" ]]; then
+  exec mvn spring-boot:run "-Dspring-boot.run.agents=$OTEL_AGENT_PATH" "$@"
+fi
 exec mvn spring-boot:run "$@"

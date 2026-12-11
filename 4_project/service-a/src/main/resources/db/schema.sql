@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS service_a.outbox_messages (
     exchange_name character varying(120) NOT NULL,
     routing_key character varying(120) NOT NULL,
     payload jsonb NOT NULL,
+    traceparent text,
+    tracestate text,
     attempt_count integer DEFAULT 0 NOT NULL,
     available_at timestamp with time zone DEFAULT now() NOT NULL,
     locked_until timestamp with time zone,
@@ -348,3 +350,7 @@ CREATE TABLE IF NOT EXISTS service_a.reconciliation_cursors (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO service_a.reconciliation_cursors(name) VALUES ('service-b-completions') ON CONFLICT DO NOTHING;
+
+-- Upgrade previously initialized databases; trace metadata is optional for old rows.
+ALTER TABLE service_a.outbox_messages ADD COLUMN IF NOT EXISTS traceparent text;
+ALTER TABLE service_a.outbox_messages ADD COLUMN IF NOT EXISTS tracestate text;

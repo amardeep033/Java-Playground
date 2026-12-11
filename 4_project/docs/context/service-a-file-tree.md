@@ -47,6 +47,10 @@
 | 40 | common | `common/persistence/BaseEntity.java` | 🟢 |
 | 41 | common | `common/search/ListSearch.java` | 🔴 |
 | 42 | common | `common/security/ApplicationAuthorization.java` | 🟢 |
+| 43 | common | `common/config/ManagementSecurityConfig.java` | 🔴 |
+| 44 | common | `common/telemetry/TraceContext.java` | 🔴 |
+| 45 | common | `common/telemetry/OutboxAgeMetrics.java` | 🔴 |
+
 
 
 | 43 | delivery | `delivery/client/DeliveryCompletionClient.java` | 🟡 |

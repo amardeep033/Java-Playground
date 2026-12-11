@@ -57,6 +57,9 @@ public class IncomingRequestFilter extends OncePerRequestFilter {
         UUID request_id = UUID.randomUUID();
         Instant received = Instant.now();
         long started = System.nanoTime();
+        io.opentelemetry.api.trace.Span.current().setAttribute("event_relay.request.id", request_id.toString());
+        if (!requested_app_id.equals("INVALID_APPLICATION_ID"))
+            io.opentelemetry.api.trace.Span.current().setAttribute("event_relay.application.id", requested_app_id);
         request.setAttribute(ID, request_id);
         response.setHeader(HttpHeaderNames.REQUEST_ID, request_id.toString());
         boolean failed = true;

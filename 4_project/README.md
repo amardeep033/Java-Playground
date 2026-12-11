@@ -1,5 +1,13 @@
 # Event Relay
 
+## OpenTelemetry tracing and metrics
+
+Run `bash scripts/setup_otel.sh` before launching A and B with their existing scripts. This downloads the pinned Java agent and starts local Jaeger at `http://127.0.0.1:16686`. The launchers attach the agent; `OTEL_ENABLED=false` disables attachment. Both database outboxes persist W3C context so background publication continues the originating trace.
+
+Phase 2 adds HTTP duration, cached outbox-age gauges, and webhook attempt timing/outcomes through Micrometer. Read-only management endpoints listen on loopback ports 9081 (A) and 9082 (B). Run `bash scripts/setup_metrics.sh` for the local Prometheus query UI on port 9090.
+
+See [Phase 2 evidence and reproduction](docs/refernces/otel-evidence/phase2.md) for setup, queries, negative-path verification, and test results. [Phase 1 evidence](docs/refernces/otel-evidence/README.md) retains the original trace and schema-upgrade checks.
+
 ## RabbitMQ DLQ monitoring and recovery
 
 Open RabbitMQ Management at `http://localhost:15672` and inspect the ready-message counts in `event-relay.delivery.dlq` and `event-relay.status.dlq`. Use the RabbitMQ credentials configured for the broker. The Management UI displays queue state; it does not alert automatically. For production, configure external queue-depth monitoring and alerts.

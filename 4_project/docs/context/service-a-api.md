@@ -91,3 +91,15 @@
 | # | group | entity | fn | UI | path | curl |
 | --- | --- | --- | --- | --- | --- | --- |
 | 52 | N.1 | audit log | Admin only; list audit logs; supports search, resource/action/actor/scope filters, time sort and pagination | Audit logs | `GET /api/v1/clients/{clientId}/audit-logs` | `curl -i -X GET 'http://localhost:8081/api/v1/clients/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/audit-logs?resources=user,endpoint&actions=create,update&scopes=overall,22222222-2222-2222-2222-222222222222&sort=desc&page=0&size=20' -b 'event-relay.cookies' -c 'event-relay.cookies'` |
+
+
+## Local management endpoints
+
+These read-only operational endpoints use a separate loopback listener, default `127.0.0.1:9081` (`MANAGEMENT_PORT`). They do not require dashboard cookies, API keys or CSRF tokens. `ManagementSecurityConfig` handles health/Prometheus separately from product API security; only these Actuator endpoints are exposed.
+
+| Method | URL | Purpose |
+| --- | --- | --- |
+| GET | `http://127.0.0.1:9081/actuator/health` | Health status, without detailed component information |
+| GET | `http://127.0.0.1:9081/actuator/prometheus` | Micrometer HTTP timer and cached dispatch outbox-age samples |
+
+The agent handles HTTP `traceparent`/`tracestate` propagation. The existing incoming request UUID (`incoming_requests.id`) remains separate from the trace ID. No new product API or telemetry ID request field is required. SQL-backed monitoring/activity/audit endpoints above retain their existing business-history meaning.

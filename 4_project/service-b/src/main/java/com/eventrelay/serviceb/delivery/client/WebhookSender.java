@@ -5,6 +5,14 @@ import com.eventrelay.serviceb.common.crypto.SigningSecrets;
 import com.eventrelay.serviceb.delivery.dto.WebhookResult;
 import com.eventrelay.serviceb.delivery.messaging.DeliveryCommand;
 import jakarta.annotation.PreDestroy;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.instrumentation.annotations.WithSpan;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -26,6 +34,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class WebhookSender implements AutoCloseable {
+    private static final Logger log = LoggerFactory.getLogger(WebhookSender.class);
+    private final MeterRegistry meters;
     // virtual threads are like rust tokio spawn - many virtual threads share platform threads
     private final ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor();
     private final SigningSecrets secrets;
@@ -34,11 +44,21 @@ public class WebhookSender implements AutoCloseable {
 
     // get the master key through the signing service
     @Autowired
-    public WebhookSender(SigningSecrets secrets, @Value("${app.webhook.allow-loopback:false}") boolean allowLoopback) {
-        this(secrets, new PublicDestinationResolver(allowLoopback));
+    public WebhookSender(SigningSecrets secrets, @Value("${app.webhook.allow-loopback:false}") boolean allowLoopback,
+            MeterRegistry meters) {
+        this(secrets, new PublicDestinationResolver(allowLoopback), meters);
+    }
+
+    WebhookSender(SigningSecrets secrets, boolean allowLoopback) {
+        this(secrets, new PublicDestinationResolver(allowLoopback), new SimpleMeterRegistry());
     }
 
     WebhookSender(SigningSecrets secrets, PublicDestinationResolver resolver) {
+        this(secrets, resolver, new SimpleMeterRegistry());
+    }
+
+    WebhookSender(SigningSecrets secrets, PublicDestinationResolver resolver, MeterRegistry meters) {
+        this.meters = meters;
         this.secrets = secrets;
         this.resolver = resolver;
         var manager = PoolingHttpClientConnectionManagerBuilder.create().setDnsResolver(resolver).build();
@@ -49,7 +69,49 @@ public class WebhookSender implements AutoCloseable {
     }
 
     // ------------------------------------------------
+    @WithSpan("webhook.attempt")
     public WebhookResult send(DeliveryCommand command, int attempt) throws InterruptedException {
+        var sample = Timer.start(meters);
+        Span span = Span.current();
+        span.setAttribute("event_relay.event.id", command.eventId().toString());
+        span.setAttribute("event_relay.delivery.id", command.deliveryId().toString());
+        span.setAttribute("event_relay.application.id", command.applicationId().toString());
+        span.setAttribute("event_relay.endpoint.id", command.endpointId().toString());
+        span.setAttribute("event_relay.attempt.number", attempt);
+        String outcome = "internal_error", statusClass = "none";
+        try {
+            var result = sendAttempt(command, attempt);
+            outcome = outcome(result);
+            if (result.httpStatus() != null) statusClass = result.httpStatus() / 100 + "xx";
+            return result;
+        } catch (InterruptedException ex) {
+            outcome = "interrupted";
+            throw ex;
+        } finally {
+            sample.stop(Timer.builder("event_relay.webhook.attempt.duration")
+                    .description("Business webhook attempt including policy, signing and HTTP completion")
+                    .tags("outcome", outcome, "status_class", statusClass)
+                    .publishPercentileHistogram().register(meters));
+            span.setAttribute("event_relay.outcome", outcome);
+            if (!outcome.equals("success")) {
+                span.setStatus(StatusCode.ERROR, outcome);
+                log.warn("Webhook attempt failed: outcome={} status_class={} delivery_id={} event_id={}",
+                        outcome, statusClass, command.deliveryId(), command.eventId());
+            }
+        }
+    }
+
+    private static String outcome(WebhookResult result) {
+        if (result.succeeded()) return "success";
+        String error = result.error() == null ? "" : result.error();
+        if (error.contains("timed out")) return "timeout";
+        if (error.equals("Webhook destination is not allowed")) return "destination_policy";
+        if (error.equals("Signing secret unavailable")) return "signing_failure";
+        if (error.startsWith("HTTP ")) return "http_failure";
+        return "network_failure";
+    }
+
+    private WebhookResult sendAttempt(DeliveryCommand command, int attempt) throws InterruptedException {
         Instant started = Instant.now();
         URI uri;
         try {

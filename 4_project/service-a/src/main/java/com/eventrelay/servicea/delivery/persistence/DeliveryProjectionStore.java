@@ -40,6 +40,7 @@ public class DeliveryProjectionStore {
     }
 
     public void applyStatus(DeliveryStatusMessage message) {
+        message.validate();
 
         // check if row exist for update
         var rows = jdbc.query(

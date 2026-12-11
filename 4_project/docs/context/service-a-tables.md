@@ -178,6 +178,8 @@
 | 13 | 13.10 | outbox_messages | published_at | timestamp with time zone | Broker-confirmed publication time; NULL means still pending; System-managed; can't update directly |
 | 13 | 13.11 | outbox_messages | last_error | character varying(200) | Last publish exception class; example: TimeoutException; System-managed; can't update directly |
 | 13 | 13.12 | outbox_messages | created_at | timestamp with time zone, not_nullable, default now() | Outgoing message creation time; commits with event/replay changes; Can't update |
+| 13 | 13.13 | outbox_messages | traceparent | text, nullable | W3C trace ID, parent span ID, flags and version captured at enqueue; restored per row to create a new worker span; NULL/malformed starts a new trace; diagnostic metadata, not a business identity |
+| 13 | 13.14 | outbox_messages | tracestate | text, nullable | Optional W3C vendor trace state captured/restored with traceparent; not credentials or business payload |
 
 ## 14 — received_events
 

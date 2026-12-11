@@ -14,6 +14,8 @@ import com.eventrelay.servicea.endpoint.EndpointDeliveryReader;
 import com.eventrelay.servicea.eventtype.EventTypeRepository;
 import com.eventrelay.servicea.ingress.IncomingRequestContext;
 import com.eventrelay.servicea.ingress.IncomingRequestContext.Reason;
+import io.opentelemetry.instrumentation.annotations.WithSpan;
+import io.opentelemetry.api.trace.Span;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
@@ -59,8 +61,13 @@ public class EventIngestionService {
 
     // create
     @PreAuthorize("@applicationAuthorization.allowed(#app_id)")
+    // Agent method span ends at method return; transaction commit is outside this boundary.
+    @WithSpan("event.accept")
     public EventAccepted receive(UUID app_id, String api_key, String idempotency_key, IngestRequest request) {
 
+        Span.current().setAttribute("event_relay.application.id", app_id.toString());
+        UUID requestId = IncomingRequestContext.id();
+        if (requestId != null) Span.current().setAttribute("event_relay.request.id", requestId.toString());
         rateLimiter.enforce(app_id);
         IncomingRequestContext.eventType(request.eventType());
 
@@ -87,6 +94,7 @@ public class EventIngestionService {
         if (existing.isPresent()) {
             if (!existing.get().requestHash().equals(hash))
                 throw reject(HttpStatus.CONFLICT, Reason.IDEMPOTENCY_CONFLICT); //new but with conflicted idempotency, here hash check
+            io.opentelemetry.api.trace.Span.current().setAttribute("event_relay.event.id", existing.get().receipt().id().toString());
             duplicate(existing.get().incomingRequestId());
             accepted(existing.get().receipt().id(), Reason.DUPLICATE_ACCEPTED); //actual idempotency check, here key check 
             return existing.get().receipt();
@@ -110,6 +118,7 @@ public class EventIngestionService {
         }
 
         UUID event_id = UUID.randomUUID();
+        io.opentelemetry.api.trace.Span.current().setAttribute("event_relay.event.id", event_id.toString());
         Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
         // db2: initial save in received_events
         // DB write2: received_events

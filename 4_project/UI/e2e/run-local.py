@@ -1,10 +1,15 @@
-"""Isolated full-stack verification. Requires Node 22+, Java 21, Maven, Docker, psql, grpcurl and Redis."""
+"""Isolated full-stack verification. Requires Node 22+, Java 21, Maven, Docker, psql, grpcurl and Redis.
+--otel attaches the shared agent configuration and verifies tracing/metrics on the same services.
+Retry/circuit delays are shortened for deterministic integration tests; production defaults are unchanged.
+"""
 from concurrent.futures import ThreadPoolExecutor
 import http.cookiejar
 import json
 import importlib.util
 import sys
 sys.dont_write_bytecode = True
+OTEL = "--otel" in sys.argv
+if OTEL: sys.argv.remove("--otel")
 BROWSER_ONLY = "--browser-only" in sys.argv
 if BROWSER_ONLY: sys.argv.remove("--browser-only")
 import os
@@ -65,6 +70,7 @@ receiver.daemon_threads = True
 threading.Thread(target=receiver.serve_forever, daemon=True).start()
 receiver_url = f'http://127.0.0.1:{receiver.server_port}'
 port_a, port_b, grpc_port, broker_port, ui_port = free_port(), free_port(), free_port(), free_port(), free_port()
+management_a, management_b = free_port(), free_port()
 base = f'http://127.0.0.1:{port_a}/api/v1'
 
 def sql(query, database=DATABASE):
@@ -103,17 +109,75 @@ def wait_for(operation, predicate, timeout=25):
 def start(folder, artifact, port):
     log = open(ARTIFACTS / (artifact + '.log'), 'w+')
     logfiles.append(log)
-    process = subprocess.Popen(['java', '-jar', str(ROOT / folder / 'target' / (artifact + '-0.0.1-SNAPSHOT.jar')),
-            f'--server.port={port}', f'--spring.rabbitmq.port={broker_port}', '--app.retry-delay-ms=300', '--app.outbox.poll-delay-ms=100',
+    java = ['java']
+    env = dict(os.environ)
+    if OTEL:
+        java = ['bash', '-c', 'PROJECT_DIR="$1"; OTEL_COMPONENT="$2"; '
+                'source "$PROJECT_DIR/scripts/otel-env.sh"; '
+                'exec java "-javaagent:$OTEL_AGENT_PATH" "${@:3}"',
+                'otel-full-stack', str(ROOT), 'event-relay-'+artifact]
+        env['OTEL_ENABLED'] = 'true'
+        env['OTEL_BSP_SCHEDULE_DELAY'] = '200'
+    process = subprocess.Popen(java + ['-jar', str(ROOT / folder / 'target' / (artifact + '-0.0.1-SNAPSHOT.jar')),
+            f'--server.port={port}', f'--management.server.port={management_a if artifact == "service-a" else management_b}', f'--spring.rabbitmq.port={broker_port}', '--app.retry-delay-ms=300', '--app.outbox.poll-delay-ms=100',
+            '--app.webhook.circuit.open-ms=100', '--app.processing-retry.delivery-delay-ms=100',
+            '--app.processing-retry.status-delay-ms=100',
             f'--spring.datasource.url=jdbc:postgresql://localhost:5432/{DATABASE}', f'--app.signing.key-file={ARTIFACTS}/signing.key', f'--app.auth.key-file={ARTIFACTS}/auth.key',f'--app.internal.key-file={ARTIFACTS}/internal.key',f'--app.reconciliation.grpc.port={grpc_port}',f'--app.grpc.port={grpc_port}','--app.reconciliation.poll-delay-ms=1000','--app.reconciliation.initial-delay-ms=1000', '--app.webhook.allow-loopback=true'],
-            cwd=ROOT/folder, stdout=log, stderr=subprocess.STDOUT)
+            cwd=ROOT/folder, stdout=log, stderr=subprocess.STDOUT, env=env)
     processes.append(process)
-    for _ in range(180):
+    for _ in range(300):
         log.seek(0); text = log.read()
         if process.poll() is not None: raise RuntimeError(text[-8000:])
         if ('Started ServiceAApplication' if artifact == 'service-a' else 'Started ServiceBApplication') in text: return
         time.sleep(.2)
     raise RuntimeError('Service startup timed out: ' + text[-6000:])
+
+def verify_observability():
+    user = api('POST', '/users', {'name': 'Full stack trace', 'email': f'otel-{RUN}@example.com', 'password': 'ExamplePass123!'}, 201)
+    app = api('POST', f'/users/{user["id"]}/applications', {'name': 'Full stack trace'}, 201)['id']
+    root = '/applications/' + app
+    key = api('POST', root+'/api-keys', {'name': 'Full stack check'}, 201)['secret']
+    kind = api('POST', root+'/event-types', {'name': 'fullstack.trace'}, 201)['id']
+    for number in (1, 2):
+        api('POST', root+'/endpoints', {'url': receiver_url+f'/otel-{number}', 'eventTypeIds':[kind],
+            'configuration':{'enabled':True,'rateLimitPerSecond':100,'concurrencyLimit':4,'timeoutMs':2000,'maxAttempts':1}}, 201)
+    trace = uuid.uuid4().hex
+    receipt = api('POST', root+'/events', {'eventType':'fullstack.trace','payload':{}}, 202,
+        {'X-API-Key':key, 'Idempotency-Key':str(uuid.uuid4()), 'traceparent':f'00-{trace}-1234567890abcdef-01'})
+    final = wait_for(lambda:api('GET',root+'/events/'+receipt['id'],headers={'X-API-Key':key}),lambda data:data['status']=='SUCCEEDED')
+    assert len(final['deliveries'])==2
+    def exported():
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:16686/api/traces/{trace}',timeout=10) as response:
+                return json.load(response)['data']
+        except urllib.error.HTTPError as error:
+            if error.code==404:return []
+            raise
+    data=wait_for(exported,lambda data:bool(data) and
+        sum(s['operationName']=='delivery.completed process' for s in data[0]['spans'])==2 and
+        sum(s['operationName']=='outbox.process' for s in data[0]['spans'])==4 and
+        sum(s['operationName']=='webhook.attempt' for s in data[0]['spans'])==2)
+    spans=data[0]['spans']
+    assert sum(s['operationName']=='outbox.process' for s in spans)==4
+    assert sum(s['operationName']=='webhook.attempt' for s in spans)==2
+    assert {p['serviceName'] for p in data[0]['processes'].values()}=={'event-relay-service-a','event-relay-service-b'}
+    metrics={}
+    for service, management in [('a',management_a),('b',management_b)]:
+        with urllib.request.urlopen(f'http://127.0.0.1:{management}/actuator/prometheus',timeout=10) as response:
+            scrape=response.read().decode()
+        assert f'event_relay_{"dispatch" if service=="a" else "completion"}_outbox_oldest_unpublished_age_seconds' in scrape
+        if service=='a':assert 'http_server_requests_seconds_count' in scrape
+        if service=='b':assert 'event_relay_webhook_attempt_duration_seconds_count{outcome="success",status_class="2xx"} 2' in scrape
+        metrics[service]=[line for line in scrape.splitlines() if line.startswith('# TYPE')]
+    for delivery in final['deliveries']:
+        detail=api('GET',root+'/deliveries/'+delivery['id'],headers={'X-API-Key':key})
+        assert len(detail['attempts'])==1
+    evidence=ROOT/'docs/refernces/otel-evidence'
+    evidence.mkdir(exist_ok=True)
+    (evidence/'full-stack-trace.json').write_text(json.dumps({'data':data},indent=2)+'\n')
+    print('Same-service observability passed: two-endpoint trace, both projections, three metric groups.',flush=True)
+    return {'trace_id':trace,'event_id':receipt['id'],'delivery_ids':[d['id'] for d in final['deliveries']],
+            'projections':'SUCCEEDED','attempts_per_delivery':1,'metric_families':metrics}
 
 def verify_backend():
     user = api('POST', '/users', {'name': 'Monitoring checks', 'email': f'checks-{RUN}@example.com', 'password': 'ExamplePass123!'}, 201)
@@ -205,6 +269,7 @@ try:
     # Packages must be built before running this harness; README provides commands.
     sql((ROOT/'service-a/src/main/resources/db/schema.sql').read_text())
     start('service-a', 'service-a', port_a); start('service-b', 'service-b', port_b)
+    observability = verify_observability() if OTEL else None
     if not BROWSER_ONLY:
         spec=importlib.util.spec_from_file_location('company_checks',ROOT/'UI/e2e/company-checks.py')
         company=importlib.util.module_from_spec(spec);spec.loader.exec_module(company)
@@ -229,6 +294,13 @@ try:
                E2E_RECEIVER_URL=receiver_url, E2E_UI_PORT=str(ui_port), E2E_RUN_ID=RUN)
     result = subprocess.run(['npm', 'run', 'test:e2e', '--', *sys.argv[1:]], cwd=ROOT/'UI', env=env)
     if result.returncode: raise RuntimeError('Browser checks failed; inspect UI/test-results and '+str(ARTIFACTS))
+    if OTEL:
+        (ROOT/'docs/refernces/otel-evidence/full-stack-result.json').write_text(json.dumps({
+            'status':'passed','instrumented':True,'backend_checks_enabled':not BROWSER_ONLY,
+            'backend_http_checks':checks,'browser_suite':'passed','browser_filters':sys.argv[1:],
+            'test_delays_ms':{'webhook_retry':300,'circuit_open':100,'processing_retry':100},
+            'observability':observability,
+            'service_logs':str(ARTIFACTS)},indent=2)+'\n')
     print(('PASS: focused browser checks. ' if BROWSER_ONLY else 'PASS: complete UI and backend integration. ')+'Isolated service logs: '+str(ARTIFACTS), flush=True)
 finally:
     for process in reversed(processes):

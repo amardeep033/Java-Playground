@@ -57,3 +57,249 @@ public void placeOrder(boolean fail) throws InterruptedException {
 
 -------------------------
 
+next step is integrating opentelemetry in it, and i need a clear strategy first 
+- where and all we will implement 
+  - few counts are already in UI using query currently or few audit logs already , whether to replace them or let them and add otel too
+  - what all new components to add 
+- which all id we will make use of 
+  - trace id
+  - request id 
+  - corelation id
+- code wise how we will , like by using
+  - annotation or 
+  - explicitly creating span 
+- metrics
+
+this project is for sde2 switch and interview 
+so the main goal is to clearly demonstrate http req -> service a -> rabbit mq -> service b -> rabbitmq -> service a flow 
+
+-------------------------
+
+Keep: 
+- UI counts --- Business data / DB history
+- Audit logs --- Business data / DB history
+- Incoming-request history --- Business data / DB history
+
+- Delivery and attempt history --- Business data / DB history
+- Operational application logs --- Application operational logs
+
+--------------------------
+
+Dimensions: 
+
+- Request / distributed tracing --- 1 --- critical
+- Messaging / background work --- 2 --- critical
+- Errors / failures / reliability --- 3 --- critical
+- Application metrics --- 4 --- high
+- Application operational logs --- 5 --- high
+- Database operations --- 6 --- high
+- Infrastructure / runtime --- 7 --- medium-high
+- Business data / DB history --- 8 --- medium
+- Security / audit context --- 9 --- medium
+
+------------------------
+
+HTTP → A → outbox → RabbitMQ → B → webhook → completion outbox → RabbitMQ → A
+
+1. Telemetry IDs
+- Trace ID
+- Span ID
+
+2. Request ID
+- Request ID --- incoming_requests.id
+
+3. Correlation IDs
+- Event ID --- received_events.id, delivery_projections.event_id, deliveries.event_id
+- Delivery ID --- delivery_projections.id, deliveries.id, delivery_attempts.delivery_id
+- Message ID --- outbox_messages.id, delivery_inbox.message_id, status_inbox.message_id
+
+4. Context / scope IDs
+- Application --- applications.id
+- Destination --- endpoints.id
+
+Issue --- outbox is in another thread --- so --- trace id??
+so in outbox -- persist the traceid 
+
+Real traceparent values are hexadecimal, but conceptually it contains:
+traceparent
+    |
+    +-- trace ID
+    +-- parent span ID
+    +-- trace flags
+so only one column is fine, instead of two: outbox.trace_id + outbox.span_id
+The worker should not reuse same span id. Every operation gets its own span ID.
+
+and then in rabbitmq header:
+traceparent = context for T100 / S30
+
+------------------------
+
+Trace ID: T1
+
+S1  HTTP POST /events
+|   IDs: request=R1, application=A1
+|
++-- S2  validate/auth/idempotency
+|   IDs: request=R1, application=A1
+|
++-- S3  persist event + two deliveries + dispatch outbox messages
+    Shared IDs: request=R1, application=A1, event=E1
+    Endpoint 1: endpoint=EP1, delivery=D1, message=M1
+    Endpoint 2: endpoint=EP2, delivery=D2, message=M2
+
+
+--- async boundary: dispatch outbox ---
+
+
+S4  dispatch outbox processing — endpoint 1
+|   IDs: application=A1, event=E1, endpoint=EP1, delivery=D1, message=M1
+|
++-- S5  RabbitMQ send
+    IDs: application=A1, event=E1, endpoint=EP1, delivery=D1, message=M1
+
+S6  dispatch outbox processing — endpoint 2
+|   IDs: application=A1, event=E1, endpoint=EP2, delivery=D2, message=M2
+|
++-- S7  RabbitMQ send
+    IDs: application=A1, event=E1, endpoint=EP2, delivery=D2, message=M2
+
+
+--- RabbitMQ ---
+
+
+S8  Service B process message — endpoint 1
+|   IDs: application=A1, event=E1, endpoint=EP1, delivery=D1, message=M1
+|
++-- S9  webhook POST
+|   IDs: application=A1, event=E1, endpoint=EP1, delivery=D1, attempt=1
+|
++-- S10 persist completion outbox
+    IDs: application=A1, event=E1, endpoint=EP1, delivery=D1, message=M3
+
+S11 Service B process message — endpoint 2
+|   IDs: application=A1, event=E1, endpoint=EP2, delivery=D2, message=M2
+|
++-- S12 webhook POST
+|   IDs: application=A1, event=E1, endpoint=EP2, delivery=D2, attempt=1
+|
++-- S13 persist completion outbox
+    IDs: application=A1, event=E1, endpoint=EP2, delivery=D2, message=M4
+
+
+--- async boundary: completion outbox ---
+
+
+S14 completion outbox processing — endpoint 1
+|   IDs: application=A1, event=E1, endpoint=EP1, delivery=D1, message=M3
+|
++-- S15 RabbitMQ send
+    IDs: application=A1, event=E1, endpoint=EP1, delivery=D1, message=M3
+
+S16 completion outbox processing — endpoint 2
+|   IDs: application=A1, event=E1, endpoint=EP2, delivery=D2, message=M4
+|
++-- S17 RabbitMQ send
+    IDs: application=A1, event=E1, endpoint=EP2, delivery=D2, message=M4
+
+
+--- RabbitMQ ---
+
+
+S18 Service A process completion — endpoint 1
+|   IDs: application=A1, event=E1, endpoint=EP1, delivery=D1, message=M3
+|
++-- S19 update projection/status
+    IDs: application=A1, event=E1, endpoint=EP1, delivery=D1
+
+S20 Service A process completion — endpoint 2
+|   IDs: application=A1, event=E1, endpoint=EP2, delivery=D2, message=M4
+|
++-- S21 update projection/status
+    IDs: application=A1, event=E1, endpoint=EP2, delivery=D2
+
+
+                        E1
+                     |
+             +-------+-------+
+             |               |
+             v               v
+             D1              D2
+             |               |
+             v               v
+             M1              M2
+             |               |
+             v               v
+        Service B       Service B
+             |               |
+             v               v
+           EP1             EP2
+             |               |
+             v               v
+             M3              M4
+             |               |
+             +-------+-------+
+                     |
+                     v
+                 Service A
+
+
+-------------------------
+
+HTTP request
+  duration**
+  request count by outcome/status class*
+
+Event ingestion
+  newly accepted events count**
+  deliveries created count**
+  duplicate submissions count*
+
+Dispatch outbox
+  oldest unpublished message age**
+  publish attempts by success/failure**
+  unpublished messages gauge*
+  per-message processing duration*
+
+RabbitMQ dispatch
+  publish duration
+  messages published count
+
+Service B consumer
+  processing duration**
+  messages consumed count*
+  message age at consumption*
+
+Webhook
+  attempt duration**
+  attempts count by outcome/status class**
+
+Completion outbox
+  oldest unpublished message age**
+  publish attempts by success/failure*
+  unpublished messages gauge*
+  per-message processing duration
+
+RabbitMQ completion
+  publish duration
+  messages published count
+
+Service A completion consumer
+  processing duration*
+  messages consumed count*
+
+Projection update
+  update failure count*
+  updates count by applied/duplicate/conflict
+
+End-to-end — per delivery
+  acceptance → A projection completion duration**
+  acceptance → B finalization duration*
+  B finalization → A projection completion lag*
+
+Reliability
+  processing failures count by stage*
+  deliveries finalized as dead count*
+  deferrals count by rate limit/concurrency/circuit open*
+  processing retries exhausted count*
+  automatic webhook retries scheduled count
+

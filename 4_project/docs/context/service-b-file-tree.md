@@ -7,6 +7,8 @@
 | 5 | common | `common/config/RabbitMqConfig.java` | 🟢 |
 | 6 | common | `common/crypto/SigningSecrets.java` | 🟢 |
 | 7 | common | `common/messaging/ProcessingRetryPublisher.java` | 🔴 |
+| 8 | common | `common/telemetry/TraceContext.java` | 🔴 |
+| 9 | common | `common/telemetry/OutboxAgeMetrics.java` | 🔴 |
 
 | 8 | delivery | `delivery/CompletionController.java` | 🟡 |
 | 9 | delivery | `delivery/CompletionGrpcServer.java` | 🔴 |

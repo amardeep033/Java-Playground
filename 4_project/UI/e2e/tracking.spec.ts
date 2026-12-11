@@ -57,7 +57,7 @@ test("whole-row selection and related dropdown navigate between filtered lists",
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Endpoints",exact:true}).click();
  await page.getByRole("row").filter({hasText:"Success destination"}).getByRole("button",{name:"Edit",exact:true}).click();
  await expect(editor.getByRole("button",{name:"Versions",exact:true})).toHaveCount(0);
- await editor.getByLabel("Destination URL",{exact:true}).fill(receiver+"/tracking-edited");
+ await editor.getByLabel("Destination URL",{exact:true}).fill("https://example.com/tracking-edited");
  await editor.getByRole("button",{name:"Save destination",exact:true}).click();await expect(editor).toHaveCount(0);
  await expect(page.getByRole("row").filter({hasText:"Success destination"})).toContainText("/tracking-edited");
  await page.getByRole("row").filter({hasText:"Success destination"}).getByRole("button",{name:"Edit",exact:true}).click();

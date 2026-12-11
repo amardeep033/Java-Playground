@@ -15,6 +15,8 @@ public class StatusUpdateService {
     @Transactional
     public void apply(DeliveryStatusMessage message) {
         // DB write5 and DB write6 -- only one complete delivery at a time with all its attempts
+        com.eventrelay.servicea.common.telemetry.TraceContext.delivery(message.eventId(), message.deliveryId());
+        com.eventrelay.servicea.common.telemetry.TraceContext.scope(message.applicationId(), message.endpointId());
         store.applyStatus(message);
     }
 }

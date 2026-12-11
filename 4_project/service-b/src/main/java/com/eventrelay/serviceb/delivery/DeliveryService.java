@@ -49,6 +49,8 @@ public class DeliveryService {
     @Transactional
     public boolean process(DeliveryCommand incoming) {
         incoming.validate();
+        com.eventrelay.serviceb.common.telemetry.TraceContext.delivery(incoming.eventId(), incoming.deliveryId());
+        com.eventrelay.serviceb.common.telemetry.TraceContext.scope(incoming.applicationId(), incoming.endpointId());
 
         // 1. deliveries
         // The delivery row lock serializes duplicates across workers and instances.

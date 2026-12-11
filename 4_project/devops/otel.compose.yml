@@ -1,0 +1,7 @@
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.17.0
+    container_name: event-relay-otel-jaeger
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"

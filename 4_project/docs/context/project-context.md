@@ -1,10 +1,10 @@
 # Event Relay — project context for architecture feedback
 
-Context date: 24 November 2026. This document describes the implemented system and the changes I am considering. Planned features are explicitly labelled; they are not already implemented.
+Context date: 11 December 2026. This document describes the current implementation. Optional future work is labelled separately. See the linked source inventories, API contracts and schema references for details.
 
 ## Goal and scope
 
-I am building Event Relay, a small webhook delivery platform similar in purpose to Svix, for an SDE3 job switch. I want a working public demo and architecture decisions I can explain and defend in interviews.
+I am building Event Relay, a small webhook delivery platform similar in purpose to Svix, for an SDE2 job switch. I want a working public demo and architecture decisions I can explain and defend in interviews.
 
 I also want to demonstrate both Java and Rust. This is an explicit learning/showcase goal, not evidence that Rust is required for performance.
 
@@ -25,7 +25,7 @@ Applications have API keys, event types and webhook endpoints. Endpoints subscri
 
 ## Current architecture
 
-Both services currently use Java 21 and Spring Boot. The UI uses React/TypeScript. PostgreSQL and RabbitMQ are implemented. Redis and gRPC are not implemented.
+Both services currently use Java 21 and Spring Boot. The UI uses React/TypeScript. PostgreSQL, RabbitMQ, Redis controls, private gRPC reconciliation, and the two-phase OpenTelemetry integration are implemented. Rust remains optional future work.
 
 | Component | Responsibility |
 | --- | --- |
@@ -33,6 +33,9 @@ Both services currently use Java 21 and Spring Boot. The UI uses React/TypeScrip
 | Service B: delivery worker | Consume delivery commands, send signed HTTP webhooks, store authoritative delivery/attempt state, handle retries and publish final outcomes |
 | PostgreSQL | Separate `service_a` and `service_b` schemas; transactions, uniqueness, idempotency, history and durable checkpoints |
 | RabbitMQ | Delivery commands, delayed retries, dead letters and completion notifications |
+| Redis | Shared per-application ingestion limits; per-endpoint webhook rate limits, leased concurrency permits and circuit breaker state |
+| Private gRPC | A reads B's final completion feed for reconciliation; versioned Protobuf, bearer authentication and deadlines |
+| Observability | Java-agent tracing to Jaeger; Micrometer metrics to Prometheus; active trace/span IDs in application logs |
 | React UI | Calls A; there are no dashboard/user APIs in B |
 
 Normal flow:
@@ -97,34 +100,60 @@ Current defaults per instance:
 
 | Work | A | B |
 | --- | --- | --- |
-| HTTP REST request threads | Up to 32 | Up to 16 for the private completion API |
+| Tomcat request threads | Up to 32 | Up to 16; the completion feed uses a separate gRPC listener |
 | RabbitMQ listeners | 4 for completion updates | 4; each receives and executes webhook delivery |
-| Scheduled workers | 2 shared threads for outbox and reconciliation | 1 outbox scheduler thread |
+| Scheduled workers | 2 shared threads for outbox, reconciliation and outbox-age refresh | 1 shared thread for outbox and outbox-age refresh |
 
-Outboxes poll every 250 ms; reconciliation defaults to 60 seconds. B currently has endpoint rate/concurrency gates in process memory; these do not enforce a global limit across B instances.
+Outboxes poll every 250 ms; reconciliation defaults to 60 seconds. Cached outbox-age gauges refresh every 5 seconds. Redis coordinates rate limits, concurrency and circuit state across instances; its state loss and lease expiry impose the limits described below.
 
 Existing tests cover auth and tenant isolation, idempotency, configuration updates, rejection tracking, dispatch snapshots, replay, attempt history and reconciliation rollback/repair, plus browser flows. No Java-versus-Rust benchmark or production capacity claim has been established.
 
-There are four launch scripts: infrastructure, UI, A and B. RabbitMQ has a Docker setup; full application containerization, Nginx/HTTPS and cloud deployment remain unfinished. A standalone test webhook receiver can fail the first N attempts per delivery and then succeed.
+Launch scripts start infrastructure (RabbitMQ and Redis), UI, A and B. Additional scripts set up Jaeger/its pinned agent, Prometheus and standalone webhook test receivers. Full application containerization, Nginx/HTTPS and cloud deployment remain unfinished. A test receiver can fail the first N attempts per delivery and then succeed.
 
-## Remaining work and deliberately limited Redis scope
+## Implemented Redis controls
 
-The original roadmap included caching, distributed limits, circuit breakers, telemetry and hosting. I now want to prioritize only additions that have a clear purpose.
+- A uses a shared per-application token bucket, including authenticated idempotent resubmissions. Depletion returns HTTP 429; Redis failure returns HTTP 503.
+- B uses a shared per-endpoint token bucket, owned concurrency permits with expiry, and a circuit breaker with one leased half-open probe. Circuit defaults are five consecutive endpoint failures and a 30-second open period.
+- Rate, concurrency and circuit deferrals use processing retry queues without spending a webhook attempt or incrementing the processing error count. Redis acquisition failures follow the bounded processing-error retry path.
+- Concurrency and half-open probe leases default to 120 seconds. Leases are not renewed; long pauses, operations outliving leases and Redis state loss can temporarily weaken coordination. Results recorded in Redis are not atomic with PostgreSQL commits.
+- Delivery commands retain their accepted configuration snapshots, so different limits can coexist for one endpoint. Redis is coordination state; PostgreSQL retains business history/idempotency and RabbitMQ owns retry queues/DLQ. Configuration/auth caching has not been added.
 
-| Proposed addition | Intended placement | Reason |
+See the [repository README](../../README.md) for settings, outage behavior and recovery limits.
+
+## Implemented tracing, metrics and logs
+
+The verified interview scenario is one event with two endpoints, both succeeding on attempt 1: one trace ID covers HTTP ingestion, both dispatch outbox workers, RabbitMQ sends/consumers, webhook calls, both completion outbox workers and A's projection processing.
+
+- Both services use the pinned OpenTelemetry Java agent 2.33.1, with automatic HTTP, JDBC and RabbitMQ instrumentation. There is one tracing bootstrap path; no additional OTel Spring Boot starter. Local sampling is 100%; `OTEL_SEMCONV_STABILITY_OPT_IN=http` preserves the verified single-message consumer parent relationships.
+- Both outboxes save nullable W3C `traceparent`/`tracestate` alongside business payloads in the existing transaction. Each claimed row restores its own parent from a root context and starts a new `outbox.process` span. Scopes close per row; missing/malformed context starts a new trace. Broker confirms/returns and row updates are inside the worker span; the existing five-second confirmation wait starts after send returns.
+- `@WithSpan("event.accept")` describes ingestion method execution, not proof of transaction commit. B's `@WithSpan("webhook.attempt")` and its timer cover the same business attempt boundary, including destination/signing policy and HTTP work.
+- Trace/span IDs identify execution. Existing request/event/delivery/message/application/endpoint IDs retain their business meanings and enrich relevant spans. The request ID is `incoming_requests.id`; no extra generic correlation UUID is added. IDs are excluded from metric labels.
+- Only three metric groups are in scope: Actuator HTTP duration/count/status, cached oldest unpublished outbox age (A dispatch, B completion), and B webhook attempt duration/count by bounded outcome/status class. Micrometer exports to Prometheus; agent metric and log exporters are disabled. SLF4J output carries active trace/span IDs.
+- Gauge refresh failure and initial unknown state produce `NaN`; a successful empty query produces zero seconds. Exact exchange/routing-key filters exclude B retry rows from completion age. Database-wide observations must not be summed across replicas.
+- SQL-backed UI counts, audit logs, incoming-request history, delivery history and attempts remain authoritative business records. Traces live in Jaeger and scraped metrics in Prometheus; neither replaces SQL history. Payloads and credentials are excluded from telemetry.
+
+Local listeners:
+
+| Purpose | Default address | Access |
 | --- | --- | --- |
-| Redis ingestion rate limit | A, per application | Coordinate admission limits across A instances |
-| Redis delivery rate limit | B, per endpoint | Coordinate outbound requests/second across B instances |
-| Redis concurrency permits with expiry | B, per endpoint | Bound aggregate in-flight deliveries and recover permits after crashes |
-| Endpoint circuit breaker | B; local state initially | Reduce calls to repeatedly failing endpoints; shared Redis state is optional |
-| Metrics/traces/log correlation | Both services | Explain latency, retries, queue lag, failures and bottlenecks with evidence |
-| Docker, Nginx/HTTPS and cloud deployment | Whole system | Produce an operational public demo within a small budget |
+| A product API | `localhost:8081` | Existing cookie/API-key authentication and authorization |
+| B internal HTTP listener | `127.0.0.1:8082` | No dashboard/user APIs |
+| B completion gRPC | `127.0.0.1:9092` | Internal bearer metadata; non-loopback binds require TLS |
+| A/B health and Prometheus | `127.0.0.1:9081` / `127.0.0.1:9082` | Read-only `/actuator/health`, `/actuator/prometheus`; no login on local management endpoints |
+| Jaeger UI / OTLP HTTP | `127.0.0.1:16686` / `127.0.0.1:4318` | Local development tooling |
+| Prometheus | `127.0.0.1:9090` | Local query UI and scraper |
 
-These are proposed, not implemented. Avoid configuration/auth caching until a measured bottleneck justifies its invalidation complexity. PostgreSQL remains authoritative for idempotency and state; RabbitMQ remains responsible for retry queues and DLQ.
+Run `bash scripts/setup_otel.sh` before the A/B launch scripts; `OTEL_ENABLED=false` disables agent attachment. `bash scripts/setup_metrics.sh` starts the local Prometheus setup. See the [frozen plan](../refernces/otel_plan.md) and [implementation/verification log](../refernces/otel-deviations.md). The plan names `docs/refernces/otel-evidence/` as the export destination; that directory is not present in this checkout.
 
-The original roadmap also mentioned user-selectable pause/resume policies. Current behavior is fixed as described above; adding policy choices is optional scope to evaluate.
+The 9 December implementation log records both Java suites, UI unit/build checks, the combined A+B+UI run with 15 passing browser tests, the two-endpoint connected trace, schema upgrades, mixed-trace and missing/malformed-context rows, webhook failure, broker confirmation timeout, gauge filtering/failure behavior, and deferred commit rollback. These are recorded results, not a new test run performed when updating this context.
 
-## Java/Rust and gRPC decisions under discussion
+## Remaining scope
+
+Public hosting, containerization, Nginx/HTTPS and production sampling/retention remain future work. End-to-end metric instruments, the full reliability metric catalogue, retry/replay/reconciliation trace design, Collector, centralized logs and alerts are outside the closed two-phase scope. Local 100% sampling is not a production policy; parent-based sampling with a lower root ratio would need consistent configuration and delayed-work retention analysis.
+
+The original roadmap mentioned user-selectable pause/resume policies. Current behavior is fixed as described above; adding policy choices is optional.
+
+## Optional Rust worker and existing gRPC boundary
 
 I want to demonstrate both Java and Rust by keeping A in Java and potentially rewriting B in Rust.
 
@@ -136,18 +165,25 @@ I want to demonstrate both Java and Rust by keeping A in Java and potentially re
 
 A-to-B reconciliation uses gRPC with versioned Protobuf contracts, generated clients, deadlines and service authentication, preserving cursor pagination and full attempt history. RabbitMQ remains responsible for asynchronous dispatch/completions and HTTP for customer webhooks/UI APIs.
 
-Neither Rust nor gRPC is implemented yet. Treat them as separate changes so correctness and any performance differences can be evaluated independently. AI/RAG, ClickHouse, CDC/Kafka and other original Phase 3 ideas are outside the immediate scope.
+gRPC reconciliation is implemented; the Rust rewrite is not. Evaluate any rewrite separately against the current Java baseline. AI/RAG, ClickHouse, CDC/Kafka and other original Phase 3 ideas are outside the immediate scope.
 
 ## Feedback I want
 
-Please review this as an SDE3 interview/demo project with limited time and budget:
+Please review this as an SDE2 interview/demo project with limited time and budget:
 
 1. Which remaining changes provide the most engineering/interview value, and which should I skip?
 2. Is the Java A / Rust B split defensible given my explicit goal of demonstrating both languages? What objections should I be ready to answer honestly?
-3. Is gRPC worth adding for this particular completion-feed use case, and when?
-4. What is the smallest useful Redis design for limits and concurrency? How should outages, permit expiry and differing accepted configuration snapshots be handled?
-5. How should a B circuit breaker interact with retries, DLQ and recovery without unnecessary complexity?
+3. Are the existing gRPC feed, cursor/commit rules and deployment boundaries sufficient for reconciliation?
+4. Which failure and load tests would best validate the implemented Redis limits, permit expiry and differing accepted configuration snapshots?
+5. What gaps remain in the shared circuit breaker, retry/DLQ and operator recovery behavior?
 6. What failure scenarios, load tests and measurements would make the architecture credible?
 7. What are the most important gaps before a safe, low-cost public demo?
 
 Separate essential correctness fixes, useful showcase additions and optional enhancements. Do not assume planned features already exist, promise exactly-once external effects, invent benchmark results, or recommend technologies solely to increase the stack size. You have this description rather than the source code; ask for relevant code before making implementation-specific claims.
+
+## Context references
+
+- [A API](service-a-api.md) and [B internal/management interfaces](service-b-api.md).
+- [A schema](service-a-tables.md) and [B schema](service-b-tables.md).
+- [A source inventory](service-a-file-tree.md) and [B source inventory](service-b-file-tree.md).
+- [UI rules](ui-rules.md). `0_idea` is the original roadmap, not a current implementation inventory.

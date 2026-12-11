@@ -11,8 +11,8 @@
 | 1 | 1.7 | deliveries | is_final | boolean, not_nullable, default false, check final-state consistency | True exactly for SUCCEEDED/DEAD; supports final-only feed index; example: true; System-managed; can't update directly |
 | 1 | 1.8 | deliveries | finalized_at | timestamp with time zone, check final-state consistency | Final completion timestamp; required only when final; cursor ordered with id; example: 2026-11-10T10:00:00Z; System-managed; can't update directly |
 | 1 | 1.9 | deliveries | completion_message_id | uuid, check final-state consistency, unique when final | Stable final message ID; shared by RabbitMQ and reconciliation; required only when final; example: 99999999-9999-4999-8999-999999999999; System-managed; can't update directly |
-| 1 | 1.10 | deliveries | attempt_count | integer, not_nullable, default 0 | Completed HTTP attempts; summary for delivery reads; example: 3; System-managed; can't update directly |
-| 1 | 1.11 | deliveries | status_sequence | bigint, not_nullable, default 0 | State sequence incremented per completed HTTP attempt; exported to A; example: 3; System-managed; can't update directly |
+| 1 | 1.10 | deliveries | attempt_count | integer, not_nullable, default 0 | Completed webhook attempts, including failures without an HTTP response; summary for delivery reads; example: 3; System-managed; can't update directly |
+| 1 | 1.11 | deliveries | status_sequence | bigint, not_nullable, default 0 | State sequence incremented per completed webhook attempt; exported to A; example: 3; System-managed; can't update directly |
 | 1 | 1.12 | deliveries | http_status | integer | Latest HTTP response code; NULL without a response; example: 503; System-managed; can't update directly |
 | 1 | 1.13 | deliveries | last_error | character varying(1000) | Latest failure summary; example: HTTP 503; System-managed; can't update directly |
 | 1 | 1.14 | deliveries | next_attempt_at | timestamp with time zone | Scheduled retry time; NULL after final completion; example: 2026-11-10T10:00:30Z; System-managed; can't update directly |
@@ -28,8 +28,8 @@
 | 2 | 2.2 | delivery_attempts | attempt_number | integer, not_nullable, pk(delivery_id,attempt_number) | Attempt order within delivery; example: 1; Can't update |
 | 2 | 2.3 | delivery_attempts | http_status | integer | This attempt response code; NULL without a response; example: 503; Can't update |
 | 2 | 2.4 | delivery_attempts | error | character varying(1000) | This attempt failure detail; example: Response read timed out; Can't update |
-| 2 | 2.5 | delivery_attempts | started_at | timestamp with time zone, not_nullable | HTTP attempt start; example: 2026-11-10T09:59:00Z; Can't update |
-| 2 | 2.6 | delivery_attempts | completed_at | timestamp with time zone, not_nullable | HTTP attempt end; example: 2026-11-10T09:59:01Z; Can't update |
+| 2 | 2.5 | delivery_attempts | started_at | timestamp with time zone, not_nullable | Webhook attempt start, including local policy/signing work; example: 2026-11-10T09:59:00Z; Can't update |
+| 2 | 2.6 | delivery_attempts | completed_at | timestamp with time zone, not_nullable | Webhook attempt end; example: 2026-11-10T09:59:01Z; Can't update |
 | 2 | 2.7 | delivery_attempts | response_body | text | Response preview capped at 4096 characters; example: {"error":"unavailable"}; Can't update |
 | 2 | 2.8 | delivery_attempts | content_type | character varying(256) | Response content type; example: application/json; Can't update |
 | 2 | 2.9 | delivery_attempts | response_truncated | boolean, not_nullable, default false | Whether response preview was shortened; example: false; Can't update |
@@ -58,3 +58,5 @@
 | 4 | 4.10 | outbox_messages | published_at | timestamp with time zone | Broker-confirmed publication time; NULL while pending; example: 2026-11-10T10:00:01Z; System-managed; can't update directly |
 | 4 | 4.11 | outbox_messages | last_error | character varying(200) | Latest publisher exception class; example: TimeoutException; System-managed; can't update directly |
 | 4 | 4.12 | outbox_messages | created_at | timestamp with time zone, not_nullable, default now() | Message creation time; commits with delivery state; example: 2026-11-10T10:00:00Z; Can't update |
+| 4 | 4.13 | outbox_messages | traceparent | text, nullable | W3C trace ID, parent span ID, flags and version captured at enqueue; restored per row to create a new worker span; NULL/malformed starts a new trace; diagnostic metadata, not a business identity |
+| 4 | 4.14 | outbox_messages | tracestate | text, nullable | Optional W3C vendor trace state captured/restored with traceparent; not credentials or business payload |
